@@ -12,3 +12,5 @@ anyhow = "1.0"
 tokio = { version = "1.0", features = ["full"] }
 base64 = "0.22"
 clap = { version = "4.0", features = ["derive"] }
+rusttype = "0.9"
+lazy_static = "1.4"

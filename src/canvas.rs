@@ -8,6 +8,9 @@ use ratatui::widgets::canvas::{Canvas, Circle, Line, Rectangle, Context};
 use ratatui::widgets::Widget;
 use std::collections::HashMap;
 
+use rusttype;
+use lazy_static::lazy_static;
+
 /// Flip the Y coordinates of a line to correct upside down characters
 fn flip_line_y(line: Line, bottom: f64, height: f64) -> Line {
     Line {
@@ -19,335 +22,165 @@ fn flip_line_y(line: Line, bottom: f64, height: f64) -> Line {
     }
 }
 
-/// Draw a character using vector graphics (lines)
-fn draw_character_vector(ctx: &mut Context, x: f64, y: f64, width: f64, height: f64, ch: char, color: Color) {
-    let raw_lines: Vec<Line> = match ch {
-        'A' | 'a' => {
-            // Draw A: two diagonals and crossbar
-            vec![
-                Line { x1: x, y1: y, x2: x + width / 2.0, y2: y + height, color },
-                Line { x1: x + width / 2.0, y1: y + height, x2: x + width, y2: y, color },
-                Line { x1: x + width / 4.0, y1: y + height / 2.0, x2: x + 3.0 * width / 4.0, y2: y + height / 2.0, color },
-            ]
-        }
-        'B' | 'b' => {
-            // Draw B: vertical line with two bumps
-            vec![
-                Line { x1: x, y1: y, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y, x2: x + width * 0.8, y2: y + height / 4.0, color },
-                Line { x1: x + width * 0.8, y1: y + height / 4.0, x2: x, y2: y + height / 2.0, color },
-                Line { x1: x, y1: y + height / 2.0, x2: x + width * 0.8, y2: y + 3.0 * height / 4.0, color },
-                Line { x1: x + width * 0.8, y1: y + 3.0 * height / 4.0, x2: x, y2: y + height, color },
-            ]
-        }
-        'C' | 'c' => {
-            // Draw C: curved shape
-            vec![
-                Line { x1: x + width * 0.2, y1: y, x2: x, y2: y + height * 0.3, color },
-                Line { x1: x, y1: y + height * 0.7, x2: x + width * 0.2, y2: y + height, color },
-                Line { x1: x, y1: y + height * 0.3, x2: x, y2: y + height * 0.7, color },
-            ]
-        }
-        'D' | 'd' => {
-            // Draw D: vertical line with curve
-            vec![
-                Line { x1: x, y1: y, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y, x2: x + width * 0.7, y2: y + height / 4.0, color },
-                Line { x1: x + width * 0.7, y1: y + height / 4.0, x2: x + width, y2: y + height / 2.0, color },
-                Line { x1: x + width, y1: y + height / 2.0, x2: x + width * 0.7, y2: y + 3.0 * height / 4.0, color },
-                Line { x1: x + width * 0.7, y1: y + 3.0 * height / 4.0, x2: x, y2: y + height, color },
-            ]
-        }
-        'E' | 'e' => {
-            // Draw E: three horizontal lines with vertical
-            vec![
-                Line { x1: x, y1: y, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y, x2: x + width, y2: y, color },
-                Line { x1: x, y1: y + height / 2.0, x2: x + width * 0.7, y2: y + height / 2.0, color },
-                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
-            ]
-        }
-        'F' | 'f' => {
-            // Draw F: two horizontal lines with vertical
-            vec![
-                Line { x1: x, y1: y, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y, x2: x + width, y2: y, color },
-                Line { x1: x, y1: y + height / 2.0, x2: x + width * 0.7, y2: y + height / 2.0, color },
-            ]
-        }
-        'G' | 'g' => {
-            // Draw G: C with middle bar
-            vec![
-                Line { x1: x + width * 0.2, y1: y, x2: x, y2: y + height * 0.3, color },
-                Line { x1: x, y1: y + height * 0.7, x2: x + width * 0.2, y2: y + height, color },
-                Line { x1: x, y1: y + height * 0.3, x2: x, y2: y + height * 0.7, color },
-                Line { x1: x + width * 0.5, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
-                Line { x1: x + width, y1: y + height / 2.0, x2: x + width, y2: y + height, color },
-            ]
-        }
-        'H' | 'h' => {
-            // Draw H: vertical lines with crossbar
-            vec![
-                Line { x1: x, y1: y, x2: x, y2: y + height, color },
-                Line { x1: x + width, y1: y, x2: x + width, y2: y + height, color },
-                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
-            ]
-        }
-        'I' | 'i' => {
-            // Draw I: vertical line with serifs
-            vec![
-                Line { x1: x + width / 2.0, y1: y, x2: x + width / 2.0, y2: y + height, color },
-                Line { x1: x, y1: y, x2: x + width, y2: y, color },
-                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
-            ]
-        }
-        'J' | 'j' => {
-            // Draw J: hook shape
-            vec![
-                Line { x1: x + width * 0.7, y1: y, x2: x + width, y2: y, color },
-                Line { x1: x + width, y1: y, x2: x + width, y2: y + height * 0.7, color },
-                Line { x1: x + width, y1: y + height * 0.7, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y + height * 0.8, x2: x, y2: y + height, color },
-            ]
-        }
-        'K' | 'k' => {
-            // Draw K: vertical with diagonals
-            vec![
-                Line { x1: x, y1: y, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y, color },
-                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y + height, color },
-            ]
-        }
-        'L' | 'l' => {
-            // Draw L: vertical with bottom horizontal
-            vec![
-                Line { x1: x, y1: y, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
-            ]
-        }
-        'M' | 'm' => {
-            // Draw M: two peaks
-            vec![
-                Line { x1: x, y1: y + height, x2: x + width / 2.0, y2: y, color },
-                Line { x1: x + width / 2.0, y1: y, x2: x + width, y2: y + height, color },
-                Line { x1: x + width / 2.0, y1: y, x2: x + width / 2.0, y2: y + height, color },
-            ]
-        }
-        'N' | 'n' => {
-            // Draw N: diagonal
-            vec![
-                Line { x1: x, y1: y + height, x2: x, y2: y, color },
-                Line { x1: x + width, y1: y, x2: x + width, y2: y + height, color },
-                Line { x1: x, y1: y + height, x2: x + width, y2: y, color },
-            ]
-        }
-        'O' | 'o' => {
-            // Draw O: ellipse approximation
-            vec![
-                Line { x1: x + width * 0.2, y1: y, x2: x + width * 0.8, y2: y, color },
-                Line { x1: x + width * 0.2, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
-                Line { x1: x, y1: y + height * 0.2, x2: x, y2: y + height * 0.8, color },
-                Line { x1: x + width, y1: y + height * 0.2, x2: x + width, y2: y + height * 0.8, color },
-            ]
-        }
-        'P' | 'p' => {
-            // Draw P: vertical with bump
-            vec![
-                Line { x1: x, y1: y, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y, x2: x + width * 0.8, y2: y, color },
-                Line { x1: x + width * 0.8, y1: y, x2: x + width, y2: y + height / 4.0, color },
-                Line { x1: x + width, y1: y + height / 4.0, x2: x + width * 0.8, y2: y + height / 2.0, color },
-                Line { x1: x + width * 0.8, y1: y + height / 2.0, x2: x, y2: y + height / 2.0, color },
-            ]
-        }
-        'Q' | 'q' => {
-            // Draw Q: O with tail
-            vec![
-                Line { x1: x + width * 0.2, y1: y, x2: x + width * 0.8, y2: y, color },
-                Line { x1: x + width * 0.2, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
-                Line { x1: x, y1: y + height * 0.2, x2: x, y2: y + height * 0.8, color },
-                Line { x1: x + width, y1: y + height * 0.2, x2: x + width, y2: y + height * 0.8, color },
-                Line { x1: x + width * 0.6, y1: y + height * 0.8, x2: x + width, y2: y + height, color },
-            ]
-        }
-        'R' | 'r' => {
-            // Draw R: P with diagonal
-            vec![
-                Line { x1: x, y1: y, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y, x2: x + width * 0.8, y2: y, color },
-                Line { x1: x + width * 0.8, y1: y, x2: x + width, y2: y + height / 4.0, color },
-                Line { x1: x + width, y1: y + height / 4.0, x2: x + width * 0.8, y2: y + height / 2.0, color },
-                Line { x1: x + width * 0.8, y1: y + height / 2.0, x2: x, y2: y + height / 2.0, color },
-                Line { x1: x + width * 0.8, y1: y + height / 2.0, x2: x + width, y2: y + height, color },
-            ]
-        }
-        'S' | 's' => {
-            // Draw S: wavy shape
-            vec![
-                Line { x1: x + width, y1: y, x2: x + width * 0.2, y2: y + height / 4.0, color },
-                Line { x1: x + width * 0.2, y1: y + height / 4.0, x2: x, y2: y + height / 2.0, color },
-                Line { x1: x, y1: y + height / 2.0, x2: x + width * 0.8, y2: y + 3.0 * height / 4.0, color },
-                Line { x1: x + width * 0.8, y1: y + 3.0 * height / 4.0, x2: x, y2: y + height, color },
-            ]
-        }
-        'T' | 't' => {
-            // Draw T: horizontal top with vertical
-            vec![
-                Line { x1: x, y1: y, x2: x + width, y2: y, color },
-                Line { x1: x + width / 2.0, y1: y, x2: x + width / 2.0, y2: y + height, color },
-            ]
-        }
-        'U' | 'u' => {
-            // Draw U: vertical sides with bottom
-            vec![
-                Line { x1: x, y1: y, x2: x, y2: y + height * 0.8, color },
-                Line { x1: x + width, y1: y, x2: x + width, y2: y + height * 0.8, color },
-                Line { x1: x, y1: y + height * 0.8, x2: x + width, y2: y + height, color },
-            ]
-        }
-        'V' | 'v' => {
-            // Draw V: two diagonals
-            vec![
-                Line { x1: x, y1: y, x2: x + width / 2.0, y2: y + height, color },
-                Line { x1: x + width / 2.0, y1: y + height, x2: x + width, y2: y, color },
-            ]
-        }
-        'W' | 'w' => {
-            // Draw W: three peaks
-            vec![
-                Line { x1: x, y1: y, x2: x + width / 3.0, y2: y + height, color },
-                Line { x1: x + width / 3.0, y1: y + height, x2: x + 2.0 * width / 3.0, y2: y, color },
-                Line { x1: x + 2.0 * width / 3.0, y1: y, x2: x + width, y2: y + height, color },
-            ]
-        }
-        'X' | 'x' => {
-            // Draw X: two diagonals
-            vec![
-                Line { x1: x, y1: y, x2: x + width, y2: y + height, color },
-                Line { x1: x + width, y1: y, x2: x, y2: y + height, color },
-            ]
-        }
-        'Y' | 'y' => {
-            // Draw Y: V with stem
-            vec![
-                Line { x1: x, y1: y, x2: x + width / 2.0, y2: y + height / 2.0, color },
-                Line { x1: x + width / 2.0, y1: y + height / 2.0, x2: x + width, y2: y, color },
-                Line { x1: x + width / 2.0, y1: y + height / 2.0, x2: x + width / 2.0, y2: y + height, color },
-            ]
-        }
-        'Z' | 'z' => {
-            // Draw Z: zig zag
-            vec![
-                Line { x1: x, y1: y, x2: x + width, y2: y, color },
-                Line { x1: x + width, y1: y, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
-            ]
-        }
-        '0' => {
-            // Draw 0: O with diagonal
-            vec![
-                Line { x1: x + width * 0.2, y1: y, x2: x + width * 0.8, y2: y, color },
-                Line { x1: x + width * 0.2, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
-                Line { x1: x, y1: y + height * 0.2, x2: x, y2: y + height * 0.8, color },
-                Line { x1: x + width, y1: y + height * 0.2, x2: x + width, y2: y + height * 0.8, color },
-                Line { x1: x, y1: y, x2: x + width, y2: y + height, color },
-            ]
-        }
-        '1' => {
-            // Draw 1: vertical with serif
-            vec![
-                Line { x1: x + width / 2.0, y1: y, x2: x + width / 2.0, y2: y + height, color },
-                Line { x1: x + width / 4.0, y1: y + height / 4.0, x2: x + width / 2.0, y2: y, color },
-                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
-            ]
-        }
-        '2' => {
-            // Draw 2: curved shape
-            vec![
-                Line { x1: x, y1: y, x2: x + width, y2: y, color },
-                Line { x1: x + width, y1: y, x2: x + width, y2: y + height / 2.0, color },
-                Line { x1: x + width, y1: y + height / 2.0, x2: x, y2: y + height / 2.0, color },
-                Line { x1: x, y1: y + height / 2.0, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
-            ]
-        }
-        '3' => {
-            // Draw 3: two curves
-            vec![
-                Line { x1: x, y1: y, x2: x + width, y2: y, color },
-                Line { x1: x + width, y1: y, x2: x + width, y2: y + height / 2.0, color },
-                Line { x1: x + width / 2.0, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
-                Line { x1: x + width, y1: y + height / 2.0, x2: x + width, y2: y + height, color },
-                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
-            ]
-        }
-        '4' => {
-            // Draw 4: vertical with diagonals
-            vec![
-                Line { x1: x + width * 0.7, y1: y, x2: x + width * 0.7, y2: y + height, color },
-                Line { x1: x + width * 0.7, y1: y, x2: x, y2: y + height / 2.0, color },
-                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
-            ]
-        }
-        '5' => {
-            // Draw 5: S shape
-            vec![
-                Line { x1: x + width, y1: y, x2: x, y2: y, color },
-                Line { x1: x, y1: y, x2: x, y2: y + height / 2.0, color },
-                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
-                Line { x1: x + width, y1: y + height / 2.0, x2: x + width, y2: y + height, color },
-                Line { x1: x + width, y1: y + height, x2: x, y2: y + height, color },
-            ]
-        }
-        '6' => {
-            // Draw 6: curved
-            vec![
-                Line { x1: x + width * 0.2, y1: y, x2: x + width, y2: y, color },
-                Line { x1: x, y1: y + height * 0.2, x2: x, y2: y + height, color },
-                Line { x1: x, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
-                Line { x1: x + width * 0.8, y1: y + height, x2: x + width, y2: y + height * 0.8, color },
-                Line { x1: x + width, y1: y + height * 0.8, x2: x + width, y2: y + height * 0.2, color },
-            ]
-        }
-        '7' => {
-            // Draw 7: diagonal with top
-            vec![
-                Line { x1: x, y1: y, x2: x + width, y2: y, color },
-                Line { x1: x + width, y1: y, x2: x, y2: y + height, color },
-            ]
-        }
-        '8' => {
-            // Draw 8: two circles
-            vec![
-                Line { x1: x + width * 0.2, y1: y, x2: x + width * 0.8, y2: y, color },
-                Line { x1: x + width * 0.8, y1: y, x2: x + width, y2: y + height * 0.25, color },
-                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
-                Line { x1: x + width, y1: y + height * 0.75, x2: x + width * 0.8, y2: y + height, color },
-                Line { x1: x + width * 0.2, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
-                Line { x1: x, y1: y + height * 0.25, x2: x, y2: y + height * 0.25, color },
-                Line { x1: x, y1: y + height * 0.75, x2: x, y2: y + height * 0.75, color },
-                Line { x1: x + width, y1: y + height * 0.25, x2: x + width, y2: y + height * 0.25, color },
-                Line { x1: x + width, y1: y + height * 0.75, x2: x + width, y2: y + height * 0.75, color },
-            ]
-        }
-        '9' => {
-            // Draw 9: inverted 6
-            vec![
-                Line { x1: x, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
-                Line { x1: x + width, y1: y, x2: x + width, y2: y + height * 0.8, color },
-                Line { x1: x, y1: y, x2: x + width * 0.8, y2: y, color },
-                Line { x1: x, y1: y + height * 0.2, x2: x, y2: y + height, color },
-                Line { x1: x + width * 0.2, y1: y, x2: x, y2: y + height * 0.2, color },
-            ]
-        }
-        _ => {
-            // Fallback to rectangle for unsupported characters
-            vec![]
-        }
-    };
+// Font data - load from system fonts
+lazy_static! {
+    static ref FONT: rusttype::Font<'static> = {
+        // Try to load common system fonts
+        let font_paths = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+            "/System/Library/Fonts/Helvetica.ttc",
+            "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        ];
 
-    // For unsupported characters, draw rectangle
-    if raw_lines.is_empty() {
+        for path in &font_paths {
+            if let Ok(data) = std::fs::read(path) {
+                if let Some(font) = rusttype::Font::try_from_vec(data) {
+                    return font;
+                }
+            }
+        }
+
+        // If no system fonts found, panic with helpful message
+        panic!("Failed to load font. Please ensure a TrueType font is available on the system.")
+    };
+}
+
+
+
+/// Simple outline builder for rusttype
+struct SimpleOutlineBuilder {
+    commands: Vec<OutlineCommand>,
+}
+
+#[derive(Clone, Debug)]
+enum OutlineCommand {
+    MoveTo(f32, f32),
+    LineTo(f32, f32),
+    QuadTo(f32, f32, f32, f32),
+    CubicTo(f32, f32, f32, f32, f32, f32),
+    Close,
+}
+
+impl rusttype::OutlineBuilder for SimpleOutlineBuilder {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.commands.push(OutlineCommand::MoveTo(x, y));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.commands.push(OutlineCommand::LineTo(x, y));
+    }
+
+    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
+        self.commands.push(OutlineCommand::QuadTo(x1, y1, x, y));
+    }
+
+    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
+        self.commands.push(OutlineCommand::CubicTo(x1, y1, x2, y2, x, y));
+    }
+
+    fn close(&mut self) {
+        self.commands.push(OutlineCommand::Close);
+    }
+}
+
+/// Draw a character using font outlines
+fn draw_character_vector(ctx: &mut Context, x: f64, y: f64, width: f64, height: f64, ch: char, color: Color, rotation: f64) {
+    // Use rusttype to get glyph outline - scale based on consistent font size
+    let scale = rusttype::Scale::uniform(height as f32);
+    let glyph = FONT.glyph(ch).scaled(scale);
+
+    let mut builder = SimpleOutlineBuilder { commands: Vec::new() };
+    if glyph.build_outline(&mut builder) {
+        let mut current_x = 0.0;
+        let mut current_y = 0.0;
+        let mut start_x = 0.0;
+        let mut start_y = 0.0;
+
+        for command in &builder.commands {
+            match command {
+                OutlineCommand::MoveTo(px, py) => {
+                    // Apply rotation to the point
+                    let rotated_x = *px as f64 * rotation.cos() - *py as f64 * rotation.sin();
+                    let rotated_y = *px as f64 * rotation.sin() + *py as f64 * rotation.cos();
+                    current_x = rotated_x;
+                    current_y = rotated_y;
+                    start_x = rotated_x;
+                    start_y = rotated_y;
+                }
+                OutlineCommand::LineTo(px, py) => {
+                    // Apply rotation to the point
+                    let rotated_x = *px as f64 * rotation.cos() - *py as f64 * rotation.sin();
+                    let rotated_y = *px as f64 * rotation.sin() + *py as f64 * rotation.cos();
+
+                    let line = Line {
+                        x1: x + current_x,
+                        y1: y + current_y,
+                        x2: x + rotated_x,
+                        y2: y + rotated_y,
+                        color,
+                    };
+                    let flipped_line = flip_line_y(line, y, height);
+                    ctx.draw(&flipped_line);
+                    current_x = rotated_x;
+                    current_y = rotated_y;
+                }
+                OutlineCommand::QuadTo(_cx, _cy, px, py) => {
+                    // Apply rotation to the end point
+                    let rotated_x = *px as f64 * rotation.cos() - *py as f64 * rotation.sin();
+                    let rotated_y = *px as f64 * rotation.sin() + *py as f64 * rotation.cos();
+
+                    // Approximate quadratic Bézier with line to end point
+                    let line = Line {
+                        x1: x + current_x,
+                        y1: y + current_y,
+                        x2: x + rotated_x,
+                        y2: y + rotated_y,
+                        color,
+                    };
+                    let flipped_line = flip_line_y(line, y, height);
+                    ctx.draw(&flipped_line);
+                    current_x = rotated_x;
+                    current_y = rotated_y;
+                }
+                OutlineCommand::CubicTo(_c1x, _c1y, _c2x, _c2y, px, py) => {
+                    // Apply rotation to the end point
+                    let rotated_x = *px as f64 * rotation.cos() - *py as f64 * rotation.sin();
+                    let rotated_y = *px as f64 * rotation.sin() + *py as f64 * rotation.cos();
+
+                    // Approximate cubic Bézier with line to end point
+                    let line = Line {
+                        x1: x + current_x,
+                        y1: y + current_y,
+                        x2: x + rotated_x,
+                        y2: y + rotated_y,
+                        color,
+                    };
+                    let flipped_line = flip_line_y(line, y, height);
+                    ctx.draw(&flipped_line);
+                    current_x = rotated_x;
+                    current_y = rotated_y;
+                }
+                OutlineCommand::Close => {
+                    if current_x != start_x || current_y != start_y {
+                        let line = Line {
+                            x1: x + current_x as f64,
+                            y1: y + current_y as f64,
+                            x2: x + start_x as f64,
+                            y2: y + start_y as f64,
+                            color,
+                        };
+                        let flipped_line = flip_line_y(line, y, height);
+                        ctx.draw(&flipped_line);
+                    }
+                }
+            }
+        }
+    } else {
+        // Fallback to rectangle if outline not available
         let char_rect = Rectangle {
             x,
             y,
@@ -356,12 +189,6 @@ fn draw_character_vector(ctx: &mut Context, x: f64, y: f64, width: f64, height: 
             color,
         };
         ctx.draw(&char_rect);
-    } else {
-        // Flip Y coordinates to correct upside down characters
-        for line in &raw_lines {
-            let flipped_line = flip_line_y(line.clone(), y, height);
-            ctx.draw(&flipped_line);
-        }
     }
 }
 
@@ -490,27 +317,40 @@ impl<'a> CanvasWidget<'a> {
 
                 // Base character dimensions (in canvas units) - increased for visibility
                 let char_width = 20.0;
-                let char_height = 30.0;
                 let scale_factor = size / 16.0; // Assume 16.0 is default size
 
-                // Scaled character dimensions
-                let scaled_char_width = char_width * scale_factor;
-                let scaled_char_height = char_height * scale_factor;
+                // Scaled character dimensions (fallback for spacing)
+                let _scaled_char_width = char_width * scale_factor;
 
                 // Rotation is stored in radians from Tldraw, positive is counterclockwise
                 let rotation_rad = rotation;
 
-                // Draw each character
+                // Draw each character with proper kerning
                 let lines: Vec<&str> = content.split('\n').collect();
-                for (line_idx, line) in lines.iter().enumerate() {
-                    for (char_idx, ch) in line.chars().enumerate() {
-                        if ch.is_whitespace() {
-                            continue; // Skip whitespace for now
-                        }
+                let scale = rusttype::Scale::uniform(*size as f32);
 
-                        // Calculate character position relative to text origin
-                        let char_x = char_idx as f64 * scaled_char_width;
-                        let char_y = line_idx as f64 * scaled_char_height;
+                // Get font vertical metrics for proper baseline alignment
+                let v_metrics = FONT.v_metrics(scale);
+                let line_height = (v_metrics.ascent - v_metrics.descent + v_metrics.line_gap) as f64;
+
+                for (line_idx, line) in lines.iter().enumerate() {
+                    let mut cursor_x = 0.0;
+                    // Position baseline for this line (ascent is positive, so we add it to go up from the line origin)
+                    let baseline_y = line_idx as f64 * line_height;
+
+                    // Convert line to characters for kerning
+                    let chars: Vec<char> = line.chars().collect();
+
+                    for char_idx in 0..chars.len() {
+                        let ch = chars[char_idx];
+
+                        // Get glyph metrics for proper spacing
+                        let glyph = FONT.glyph(ch).scaled(scale);
+                        let h_metrics = glyph.h_metrics();
+
+                        // Position character based on cursor and baseline
+                        let char_x = cursor_x;
+                        let char_y = baseline_y;
 
                         // Apply rotation around the text origin
                         let rotated_x = char_x * rotation_rad.cos() - char_y * rotation_rad.sin();
@@ -520,16 +360,22 @@ impl<'a> CanvasWidget<'a> {
                         let final_x = x + rotated_x;
                         let final_y = y - rotated_y; // Flip Y for proper rotation
 
-                        // Draw a rectangle for each character with different patterns based on character
-                        let (width_factor, height_factor) = match ch {
-                            ' ' => (0.0, 0.0), // Skip spaces entirely
-                            'i' | 'l' | 't' | 'f' | 'j' | 'r' => (0.4, 1.0), // Narrow characters
-                            'm' | 'w' | 'M' | 'W' => (1.2, 1.0), // Wide characters
-                            _ => (0.8, 1.0), // Normal characters
-                        };
+                        // Draw character if not space
+                        if ch != ' ' {
+                            // Use consistent dimensions for all characters - bounds are just for reference
+                            let glyph_width = *size;  // Use font size as width reference
+                            let glyph_height = *size; // Use font size as height reference
+                            draw_character_vector(ctx, final_x, final_y, glyph_width, glyph_height, ch, text_color, *rotation_rad);
+                        }
 
-                        if width_factor > 0.0 {
-                            draw_character_vector(ctx, final_x, final_y, scaled_char_width * width_factor, scaled_char_height * height_factor, ch, text_color);
+                        // Advance cursor by glyph width (plus kerning if available)
+                        cursor_x += h_metrics.advance_width as f64;
+
+                        // Add kerning between this character and the next
+                        if char_idx + 1 < chars.len() {
+                            let next_ch = chars[char_idx + 1];
+                            let kerning = FONT.pair_kerning(scale, ch, next_ch);
+                            cursor_x += kerning as f64;
                         }
                     }
                 }
