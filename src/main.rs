@@ -1,3 +1,5 @@
+
+
 use clap::{Parser, Subcommand};
 use crossterm::execute;
 use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
@@ -6,10 +8,10 @@ use ratatui::Terminal;
 use std::io;
 use std::path::PathBuf;
 
-use ocwg_tui::app::App;
+use canvas::app::App;
 
 #[derive(Parser)]
-#[command(name = "ocwg-tui")]
+#[command(name = "canvas-tui")]
 #[command(about = "Terminal UI for viewing infinite canvas files")]
 struct Cli {
     #[command(subcommand)]
@@ -70,7 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some(Commands::TestTldraw { file }) => {
             use std::fs;
-            use ocwg_tui::tldraw::TldrawSnapshot;
+            use canvas::tldraw::TldrawSnapshot;
 
             let content = fs::read_to_string(&file)?;
             match TldrawSnapshot::from_json_flexible(&content) {
@@ -81,7 +83,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         Some(Commands::DebugShapes { file }) => {
             use std::fs;
-            use ocwg_tui::canvas::CanvasDocument;
+            use canvas::canvas::CanvasDocument;
 
             let content = fs::read_to_string(&file)?;
             match CanvasDocument::load_tldraw(&content) {
@@ -92,10 +94,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         println!("Shape: {} at ({}, {}) size {}x{}", 
                             shape.id, shape.x, shape.y, shape.width, shape.height);
                          match &shape.shape_type {
-                             ocwg_tui::canvas::ShapeType::Text { content, size, rotation, color } => {
+                              canvas::canvas::ShapeType::Text { content, size, rotation, color } => {
                                  println!("  Text: \"{}\" size: {:.1}, rotation: {:.1}°, color: {:?}", content, size, rotation * 180.0 / std::f64::consts::PI, color);
                              }
-                             ocwg_tui::canvas::ShapeType::Draw(segments) => {
+                              canvas::canvas::ShapeType::Draw(segments) => {
                                  println!("  Draw shape with {} segments", segments.len());
                                  for (i, segment) in segments.iter().enumerate() {
                                      println!("    Segment {}: {} points", i, segment.len());
