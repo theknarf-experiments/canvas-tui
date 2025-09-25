@@ -122,7 +122,7 @@ pub struct EditCommand;
 impl AppCommand for EditCommand {
     fn name(&self) -> &'static str { "e" }
     fn aliases(&self) -> Vec<&'static str> { vec!["edit"] }
-    fn help_text(&self) -> &'static str { "Load a file (.ocif.json or .tldraw)" }
+    fn help_text(&self) -> &'static str { "Load a file (OCIF or Tldraw JSON)" }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -133,30 +133,39 @@ impl AppCommand for EditCommand {
 
             let filename = args_vec.join(" ");
             let path = std::path::PathBuf::from(&filename);
-            if path.exists() {
-                if filename.ends_with(".ocif.json") || filename.ends_with(".ocif") {
-                    match app.load_ocif_file(path) {
-                        Ok(_) => {
-                            app.status_message = format!("Loaded OCIF file '{}'", filename);
-                        }
-                        Err(e) => {
-                            app.status_message = format!("Error loading OCIF file: {}", e);
-                        }
-                    }
-                } else if filename.ends_with(".tldraw.json") || filename.ends_with(".tldraw") {
-                    match app.load_tldraw_file(path) {
-                        Ok(_) => {
-                            app.status_message = format!("Loaded Tldraw file '{}'", filename);
-                        }
-                        Err(e) => {
-                            app.status_message = format!("Error loading Tldraw file: {}", e);
-                        }
-                    }
-                } else {
-                    app.status_message = format!("Unknown file type '{}'", filename);
-                }
-            } else {
+            if !path.exists() {
                 app.status_message = format!("File '{}' not found", filename);
+                return false;
+            }
+
+            match std::fs::read_to_string(&path) {
+                Ok(content) => {
+                    match serde_json::from_str::<serde_json::Value>(&content) {
+                        Ok(json) => {
+                            if json.get("nodes").is_some() {
+                                // OCIF
+                                match app.load_ocif_file(path) {
+                                    Ok(_) => app.status_message = format!("Loaded OCIF file '{}'", filename),
+                                    Err(e) => app.status_message = format!("Error loading OCIF file: {}", e),
+                                }
+                            } else if json.get("records").is_some() || json.get("store").is_some() || json.get("document").is_some() {
+                                // Tldraw
+                                match app.load_tldraw_file(path) {
+                                    Ok(_) => app.status_message = format!("Loaded Tldraw file '{}'", filename),
+                                    Err(e) => app.status_message = format!("Error loading Tldraw file: {}", e),
+                                }
+                            } else {
+                                app.status_message = format!("Unknown JSON format in '{}'", filename);
+                            }
+                        }
+                        Err(_) => {
+                            app.status_message = format!("File '{}' is not valid JSON", filename);
+                        }
+                    }
+                }
+                Err(e) => {
+                    app.status_message = format!("Error reading file '{}': {}", filename, e);
+                }
             }
             false
         })
