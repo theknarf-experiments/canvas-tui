@@ -1,0 +1,197 @@
+use crate::canvas::{CanvasDocument, Viewport};
+use crate::images::ImageBackend;
+use crate::theme::Theme;
+use ratatui::buffer::Buffer as RatatuiBuffer;
+use ratatui::layout::Rect;
+use ratatui::widgets::Widget;
+
+/// Represents different types of buffers/views in the application
+#[derive(Clone)]
+pub enum Buffer {
+    /// A document buffer showing a canvas
+    Document {
+        document: Option<CanvasDocument>,
+        viewport: Viewport,
+        filepath: Option<std::path::PathBuf>,
+    },
+    /// An empty buffer when no document is loaded
+    Empty,
+}
+
+impl Buffer {
+    /// Create a new document buffer
+    pub fn new_document(document: Option<CanvasDocument>, filepath: Option<std::path::PathBuf>) -> Self {
+        Self::Document {
+            document,
+            viewport: Viewport::default(),
+            filepath,
+        }
+    }
+
+
+
+    /// Create an empty buffer
+    pub fn empty() -> Self {
+        Self::Empty
+    }
+
+    /// Get the display name for this buffer
+    pub fn name(&self) -> String {
+        match self {
+            Buffer::Document { filepath, .. } => {
+                filepath.as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "[No Name]".to_string())
+            }
+            Buffer::Empty => "[Empty]".to_string(),
+        }
+    }
+
+    /// Get the filepath for this buffer (if applicable)
+    pub fn filepath(&self) -> Option<&std::path::PathBuf> {
+        match self {
+            Buffer::Document { filepath, .. } => filepath.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Get the viewport for this buffer (if applicable)
+    pub fn viewport(&self) -> Option<&Viewport> {
+        match self {
+            Buffer::Document { viewport, .. } => Some(viewport),
+            _ => None,
+        }
+    }
+
+    /// Get mutable viewport for this buffer (if applicable)
+    pub fn viewport_mut(&mut self) -> Option<&mut Viewport> {
+        match self {
+            Buffer::Document { viewport, .. } => Some(viewport),
+            _ => None,
+        }
+    }
+
+    /// Get the document for this buffer (if applicable)
+    pub fn document(&self) -> Option<&CanvasDocument> {
+        match self {
+            Buffer::Document { document, .. } => document.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// Check if this buffer can be edited (has a document)
+    pub fn is_editable(&self) -> bool {
+        matches!(self, Buffer::Document { .. })
+    }
+
+    /// Render this buffer to the given area
+    pub fn render(&self, area: Rect, buf: &mut RatatuiBuffer, theme: &Theme, image_backend: &mut dyn ImageBackend, _commands: &crate::commands::CommandRegistry, _keymap: &crate::app::KeyMap) {
+        match self {
+            Buffer::Document { document, viewport, .. } => {
+                if let Some(doc) = document {
+                    let canvas = crate::canvas::CanvasWidget {
+                        document: doc.clone(),
+                        viewport: viewport.clone(),
+                        image_backend,
+                        theme,
+                    };
+                    canvas.render(area, buf);
+                } else {
+                    // Render empty document message
+                    use ratatui::widgets::{Block, Borders, Paragraph};
+                    let empty = Paragraph::new("No document loaded. Press :e <file> to load OCIF or Tldraw files.")
+                        .block(Block::default().borders(Borders::ALL).title("Canvas"));
+                    empty.render(area, buf);
+                }
+            }
+            Buffer::Empty => {
+                use ratatui::widgets::{Block, Borders, Paragraph};
+                let empty = Paragraph::new("Welcome to OCWG-TUI\n\nUse :e <file> to load a document\nUse :h for help")
+                    .block(Block::default().borders(Borders::ALL).title("Welcome"));
+                empty.render(area, buf);
+            }
+        }
+    }
+
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_buffer_names() {
+        let empty = Buffer::empty();
+        assert_eq!(empty.name(), "[Empty]");
+
+        // Test help buffer (created dynamically now)
+        let help = Buffer::new_document(Some(crate::canvas::CanvasDocument::Text("test".to_string())), Some(std::path::PathBuf::from("[Help]")));
+        assert_eq!(help.name(), "[Help]");
+
+        let doc_with_name = Buffer::new_document(None, Some(std::path::PathBuf::from("test.tldr")));
+        assert_eq!(doc_with_name.name(), "test.tldr");
+
+        let doc_without_name = Buffer::new_document(None, None);
+        assert_eq!(doc_without_name.name(), "[No Name]");
+    }
+
+    #[test]
+    fn test_buffer_viewport_access() {
+        let mut empty = Buffer::empty();
+        assert!(empty.viewport().is_none());
+        assert!(empty.viewport_mut().is_none());
+
+        // Help buffers are now document buffers with text content
+        let mut help = Buffer::new_document(Some(crate::canvas::CanvasDocument::Text("help".to_string())), None);
+        assert!(help.viewport().is_some());
+        assert!(help.viewport_mut().is_some());
+
+        let mut doc = Buffer::new_document(None, None);
+        assert!(doc.viewport().is_some());
+        assert!(doc.viewport_mut().is_some());
+
+        // Test viewport modification
+        if let Some(viewport) = doc.viewport_mut() {
+            viewport.x = 100.0;
+            viewport.y = 200.0;
+            viewport.zoom = 2.0;
+        }
+
+        if let Some(viewport) = doc.viewport() {
+            assert_eq!(viewport.x, 100.0);
+            assert_eq!(viewport.y, 200.0);
+            assert_eq!(viewport.zoom, 2.0);
+        }
+    }
+
+    #[test]
+    fn test_buffer_document_access() {
+        let empty = Buffer::empty();
+        assert!(empty.document().is_none());
+
+        // Help buffers now have text documents
+        let help = Buffer::new_document(Some(crate::canvas::CanvasDocument::Text("help".to_string())), None);
+        assert!(help.document().is_some());
+
+        let doc = Buffer::new_document(None, None);
+        assert!(doc.document().is_none());
+
+        // Test that we can access the text document
+        if let Some(canvas_doc) = help.document() {
+            match canvas_doc {
+                crate::canvas::CanvasDocument::Text(text) => assert_eq!(text, "help"),
+                _ => panic!("Expected Text document"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_buffer_is_editable() {
+        let empty = Buffer::empty();
+        assert!(!empty.is_editable());
+
+        let doc = Buffer::new_document(None, None);
+        assert!(doc.is_editable());
+    }
+}

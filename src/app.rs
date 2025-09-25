@@ -1,0 +1,839 @@
+use crate::buffer::Buffer;
+use crate::canvas::CanvasDocument;
+use crate::commands::{create_command_registry, CommandRegistry};
+use crate::images::{detect_image_backend, ImageBackend};
+use crate::theme::Theme;
+use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use ratatui::backend::Backend;
+use ratatui::layout::{Constraint, Direction, Layout};
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span, Text};
+use ratatui::widgets::Paragraph;
+use ratatui::{Frame, Terminal};
+use std::collections::HashMap;
+use std::io;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Mode {
+    Normal,
+    Visual,
+    Insert,
+    Command(String), // The command being typed
+    Help,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct KeySequence {
+    pub key: KeyCode,
+    pub modifiers: KeyModifiers,
+}
+
+impl KeySequence {
+    pub fn new(key: KeyCode, modifiers: KeyModifiers) -> Self {
+        Self { key, modifiers }
+    }
+
+    pub fn simple(key: KeyCode) -> Self {
+        Self::new(key, KeyModifiers::empty())
+    }
+
+    pub fn ctrl(key: KeyCode) -> Self {
+        Self::new(key, KeyModifiers::CONTROL)
+    }
+
+    pub fn shift(key: KeyCode) -> Self {
+        Self::new(key, KeyModifiers::SHIFT)
+    }
+}
+
+impl std::fmt::Display for KeySequence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.modifiers.contains(KeyModifiers::CONTROL) {
+            write!(f, "C-")?;
+        }
+        if self.modifiers.contains(KeyModifiers::ALT) {
+            write!(f, "A-")?;
+        }
+        if self.modifiers.contains(KeyModifiers::SHIFT) {
+            // For letters, show uppercase
+            match self.key {
+                KeyCode::Char(c) if c.is_ascii_lowercase() => {
+                    write!(f, "{}", c.to_ascii_uppercase())?;
+                }
+                _ => write!(f, "{:?}", self.key)?,
+            }
+        } else {
+            match self.key {
+                KeyCode::Char(c) => write!(f, "{}", c)?,
+                KeyCode::Left => write!(f, "<Left>")?,
+                KeyCode::Right => write!(f, "<Right>")?,
+                KeyCode::Up => write!(f, "<Up>")?,
+                KeyCode::Down => write!(f, "<Down>")?,
+                KeyCode::Enter => write!(f, "<Enter>")?,
+                KeyCode::Backspace => write!(f, "<BS>")?,
+                KeyCode::Esc => write!(f, "<Esc>")?,
+                _ => write!(f, "{:?}", self.key)?,
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    // Navigation
+    PanLeft,
+    PanDown,
+    PanUp,
+    PanRight,
+    ZoomIn,
+    ZoomInFine,
+    ZoomOut,
+    ZoomOutFine,
+    CenterViewport,
+    JumpTop,
+    JumpBottom,
+    JumpLeft,
+    JumpRight,
+
+    // Mode switching
+    EnterVisualMode,
+    EnterInsertMode,
+    EnterCommandMode,
+
+    // File operations
+    SaveCurrent,
+    SaveAs(String),
+    LoadFile(String),
+
+    // Theme
+    SetTheme(String),
+    ListThemes,
+
+
+
+    // Quit
+    Quit,
+
+    // Mapping commands
+    MapKey { mode: Mode, from: KeySequence, to: KeySequence },
+    UnmapKey { mode: Mode, key: KeySequence },
+    ListMappings(Option<Mode>),
+}
+
+impl Command {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::PanLeft => "pan_left",
+            Command::PanDown => "pan_down",
+            Command::PanUp => "pan_up",
+            Command::PanRight => "pan_right",
+            Command::ZoomIn => "zoom_in",
+            Command::ZoomInFine => "zoom_in_fine",
+            Command::ZoomOut => "zoom_out",
+            Command::ZoomOutFine => "zoom_out_fine",
+            Command::CenterViewport => "center_viewport",
+            Command::JumpTop => "jump_top",
+            Command::JumpBottom => "jump_bottom",
+            Command::JumpLeft => "jump_left",
+            Command::JumpRight => "jump_right",
+            Command::EnterVisualMode => "enter_visual_mode",
+            Command::EnterInsertMode => "enter_insert_mode",
+            Command::EnterCommandMode => "enter_command_mode",
+            Command::SaveCurrent => "save_current",
+            Command::SaveAs(_) => "save_as",
+            Command::LoadFile(_) => "load_file",
+            Command::SetTheme(_) => "set_theme",
+            Command::ListThemes => "list_themes",
+            Command::Quit => "quit",
+            Command::MapKey { .. } => "map_key",
+            Command::UnmapKey { .. } => "unmap_key",
+            Command::ListMappings(_) => "list_mappings",
+        }
+    }
+
+    pub fn description(&self) -> &'static str {
+        match self {
+            Command::PanLeft => "Pan viewport left",
+            Command::PanDown => "Pan viewport down",
+            Command::PanUp => "Pan viewport up",
+            Command::PanRight => "Pan viewport right",
+            Command::ZoomIn => "Zoom in",
+            Command::ZoomInFine => "Zoom in (fine)",
+            Command::ZoomOut => "Zoom out",
+            Command::ZoomOutFine => "Zoom out (fine)",
+            Command::CenterViewport => "Center viewport on content",
+            Command::JumpTop => "Jump to top",
+            Command::JumpBottom => "Jump to bottom",
+            Command::JumpLeft => "Jump to left edge",
+            Command::JumpRight => "Jump to right edge",
+            Command::EnterVisualMode => "Enter visual mode",
+            Command::EnterInsertMode => "Enter insert mode",
+            Command::EnterCommandMode => "Enter command mode",
+            Command::SaveCurrent => "Save current document",
+            Command::SaveAs(_) => "Save document as",
+            Command::LoadFile(_) => "Load file",
+            Command::SetTheme(_) => "Set color theme",
+            Command::ListThemes => "List available themes",
+            Command::Quit => "Quit the application",
+            Command::MapKey { .. } => "Map a key sequence",
+            Command::UnmapKey { .. } => "Unmap a key sequence",
+            Command::ListMappings(_) => "List key mappings",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct KeyMap {
+    mappings: HashMap<(Mode, KeySequence), Command>,
+}
+
+impl KeyMap {
+    pub fn new() -> Self {
+        let mut mappings = HashMap::new();
+
+        // Default keybindings for Normal mode
+        let normal_mode = Mode::Normal;
+
+        // Navigation
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('h'))), Command::PanLeft);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Left)), Command::PanLeft);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('j'))), Command::PanDown);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Down)), Command::PanDown);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('k'))), Command::PanUp);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Up)), Command::PanUp);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('l'))), Command::PanRight);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Right)), Command::PanRight);
+
+        // Zoom
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('+'))), Command::ZoomIn);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('='))), Command::ZoomIn);
+        mappings.insert((normal_mode.clone(), KeySequence::shift(KeyCode::Char('+'))), Command::ZoomInFine);
+        mappings.insert((normal_mode.clone(), KeySequence::shift(KeyCode::Char('='))), Command::ZoomInFine);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('-'))), Command::ZoomOut);
+        mappings.insert((normal_mode.clone(), KeySequence::shift(KeyCode::Char('-'))), Command::ZoomOutFine);
+
+        // Viewport control
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('c'))), Command::CenterViewport);
+        mappings.insert((normal_mode.clone(), KeySequence::ctrl(KeyCode::Char('g'))), Command::JumpTop);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('G'))), Command::JumpBottom);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('0'))), Command::JumpLeft);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('$'))), Command::JumpRight);
+
+        // Mode switching
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('v'))), Command::EnterVisualMode);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('i'))), Command::EnterInsertMode);
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char(':'))), Command::EnterCommandMode);
+
+        // Quit (starts command mode with 'q')
+        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('q'))), Command::Quit);
+
+        Self { mappings }
+    }
+
+    pub fn get(&self, mode: &Mode, key: &KeySequence) -> Option<&Command> {
+        self.mappings.get(&(mode.clone(), key.clone()))
+    }
+
+    pub fn insert(&mut self, mode: Mode, key: KeySequence, command: Command) {
+        self.mappings.insert((mode, key), command);
+    }
+
+    pub fn remove(&mut self, mode: &Mode, key: &KeySequence) -> Option<Command> {
+        self.mappings.remove(&(mode.clone(), key.clone()))
+    }
+
+    pub fn mappings_for_mode(&self, mode: &Mode) -> Vec<(&KeySequence, &Command)> {
+        self.mappings.iter()
+            .filter(|((m, _), _)| m == mode)
+            .map(|((_, k), c)| (k, c))
+            .collect()
+    }
+
+    pub fn all_mappings(&self) -> &HashMap<(Mode, KeySequence), Command> {
+        &self.mappings
+    }
+}
+
+pub struct App {
+    pub buffers: Vec<Buffer>,
+    pub current_buffer_index: usize,
+    pub image_backend: Box<dyn ImageBackend>,
+    pub status_message: String,
+    pub mode: Mode,
+    pub selected_shapes: Vec<String>,
+    pub command_history: Vec<String>,
+    pub history_index: Option<usize>,
+    pub theme: Theme,
+    pub keymap: KeyMap,
+    pub commands: CommandRegistry,
+}
+
+impl App {
+    pub fn new() -> Self {
+        Self {
+            buffers: vec![Buffer::empty()],
+            current_buffer_index: 0,
+            image_backend: detect_image_backend(),
+            status_message: "h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, i insert, : command, q quit".to_string(),
+            mode: Mode::Normal,
+            selected_shapes: Vec::new(),
+            command_history: Vec::new(),
+            history_index: None,
+            theme: Theme::default(),
+            keymap: KeyMap::new(),
+            commands: create_command_registry(),
+        }
+    }
+
+    /// Get the current buffer
+    pub fn current_buffer(&self) -> Option<&Buffer> {
+        self.buffers.get(self.current_buffer_index)
+    }
+
+    /// Get mutable reference to current buffer
+    pub fn current_buffer_mut(&mut self) -> Option<&mut Buffer> {
+        self.buffers.get_mut(self.current_buffer_index)
+    }
+
+    pub fn load_ocif_file(&mut self, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+        let content = std::fs::read_to_string(&path)?;
+        let document = CanvasDocument::load_ocif(&content)?;
+        let new_buffer = Buffer::new_document(Some(document), Some(path.clone()));
+
+        // If we have only one empty buffer, replace it; otherwise push a new one
+        if self.buffers.len() == 1 && self.buffers[0].document().is_none() {
+            self.buffers[0] = new_buffer;
+            self.current_buffer_index = 0;
+        } else {
+            self.buffers.push(new_buffer);
+            self.current_buffer_index = self.buffers.len() - 1;
+        }
+
+        self.center_viewport_on_content();
+        self.status_message = format!("Loaded OCIF file: {}", path.display());
+        Ok(())
+    }
+
+    pub fn load_tldraw_file(&mut self, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+        let content = std::fs::read_to_string(&path)?;
+        let document = CanvasDocument::load_tldraw(&content)?;
+        let new_buffer = Buffer::new_document(Some(document), Some(path.clone()));
+
+        // If we have only one empty buffer, replace it; otherwise push a new one
+        if self.buffers.len() == 1 && self.buffers[0].document().is_none() {
+            self.buffers[0] = new_buffer;
+            self.current_buffer_index = 0;
+        } else {
+            self.buffers.push(new_buffer);
+            self.current_buffer_index = self.buffers.len() - 1;
+        }
+
+        self.center_viewport_on_content();
+        self.status_message = format!("Loaded Tldraw file: {}", path.display());
+        Ok(())
+    }
+
+    pub fn center_viewport_on_content(&mut self) {
+        if let Some(buffer) = self.buffers.get_mut(self.current_buffer_index) {
+            if let Some(document) = buffer.document() {
+                if let Some((min_x, min_y, max_x, max_y)) = document.get_bounds() {
+                    if let Some(viewport) = buffer.viewport_mut() {
+                        let center_x = (min_x + max_x) / 2.0;
+                        let center_y = (min_y + max_y) / 2.0;
+                        let content_width = max_x - min_x;
+                        let content_height = max_y - min_y;
+
+                        // Calculate zoom to fit content in viewport, but don't zoom out too much
+                        let zoom_x = viewport.width as f64 / content_width;
+                        let zoom_y = viewport.height as f64 / content_height;
+                        let fit_zoom = zoom_x.min(zoom_y);
+
+                        // For complex documents, use a minimum zoom level to show more detail
+                        // If content is very spread out, use at least 0.02 zoom, otherwise fit it
+                        let zoom = if fit_zoom < 0.02 {
+                            0.02  // Minimum zoom to show some detail
+                        } else {
+                            fit_zoom.min(1.0)  // Don't zoom in more than 1:1
+                        };
+
+                        viewport.x = center_x - (viewport.width as f64 / 2.0) / zoom;
+                        viewport.y = center_y - (viewport.height as f64 / 2.0) / zoom;
+                        viewport.zoom = zoom;
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn run<B: Backend>(mut self, terminal: &mut Terminal<B>) -> io::Result<()> {
+        loop {
+            terminal.draw(|f| self.ui(f))?;
+
+            if let Event::Key(key) = event::read()? {
+                let should_exit = match self.mode.clone() {
+                     Mode::Normal => {
+                          self.handle_normal_mode(key);
+                          false
+                      }
+                     Mode::Visual => {
+                          self.handle_visual_mode(key);
+                          false
+                      }
+                     Mode::Insert => {
+                          self.handle_insert_mode(key);
+                          false
+                      }
+                     Mode::Command(ref cmd) => self.handle_command_mode(key, cmd.clone()),
+                     Mode::Help => {
+                          // Any key exits help mode
+                          self.mode = Mode::Normal;
+                          self.status_message = "h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, i insert, : command, q quit".to_string();
+                          // Restore previous document if it existed
+                          false
+                      }
+                };
+
+                if should_exit {
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    fn handle_normal_mode(&mut self, key: crossterm::event::KeyEvent) {
+        let key_seq = KeySequence::new(key.code, key.modifiers);
+
+        if let Some(command) = self.keymap.get(&self.mode, &key_seq).cloned() {
+            self.execute_command_from_keymap(&command);
+        }
+    }
+
+    fn execute_command_from_keymap(&mut self, command: &Command) {
+        match command {
+            Command::PanLeft => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.x -= 10.0 / viewport.zoom;
+                }
+            }
+            Command::PanDown => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.y += 10.0 / viewport.zoom;
+                }
+            }
+            Command::PanUp => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.y -= 10.0 / viewport.zoom;
+                }
+            }
+            Command::PanRight => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.x += 10.0 / viewport.zoom;
+                }
+            }
+            Command::ZoomIn => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.zoom *= 1.2;
+                }
+            }
+            Command::ZoomInFine => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.zoom *= 1.1;
+                }
+            }
+            Command::ZoomOut => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.zoom /= 1.2;
+                }
+            }
+            Command::ZoomOutFine => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.zoom /= 1.1;
+                }
+            }
+            Command::CenterViewport => {
+                self.center_viewport_on_content();
+                self.status_message = "Viewport centered on content".to_string();
+            }
+            Command::JumpTop => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.y = 0.0;
+                    self.status_message = "Jumped to top".to_string();
+                }
+            }
+            Command::JumpBottom => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.y = 1000.0;
+                    self.status_message = "Jumped to bottom".to_string();
+                }
+            }
+            Command::JumpLeft => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.x = 0.0;
+                    self.status_message = "Jumped to left".to_string();
+                }
+            }
+            Command::JumpRight => {
+                if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
+                    viewport.x = 1000.0;
+                    self.status_message = "Jumped to right".to_string();
+                }
+            }
+            Command::EnterVisualMode => {
+                self.mode = Mode::Visual;
+                self.status_message = "Select shapes with mouse, d delete, y copy, Esc normal".to_string();
+            }
+            Command::EnterInsertMode => {
+                self.mode = Mode::Insert;
+                self.status_message = "Edit text shapes, Esc normal".to_string();
+            }
+            Command::EnterCommandMode => {
+                self.mode = Mode::Command(String::new());
+                self.history_index = None;
+                self.status_message = "".to_string();
+            }
+            Command::Quit => {
+                self.mode = Mode::Command("q".to_string());
+                self.status_message = "".to_string();
+            }
+            _ => {
+                // Handle other commands that might be added later
+            }
+        }
+    }
+
+    fn execute_command(&mut self, cmd: &str) -> bool {
+        let parts: Vec<&str> = cmd.split_whitespace().collect();
+        if parts.is_empty() {
+            return false;
+        }
+
+        let command_name = parts[0];
+        let args = &parts[1..];
+
+        // Find the command name to execute (check primary name first, then aliases)
+        let found_command = if self.commands.contains_key(command_name) {
+            Some(command_name.to_string())
+        } else {
+            // Check aliases - collect command names that have this alias
+            let mut matching_names = Vec::new();
+            for (name, cmd_impl) in &self.commands {
+                if cmd_impl.aliases().contains(&command_name) {
+                    matching_names.push(name.clone());
+                }
+            }
+            matching_names.first().cloned()
+        };
+
+        if let Some(cmd_name) = found_command {
+            let executor = self.commands[&cmd_name].execute(args);
+            return executor(self);
+        }
+
+        self.status_message = format!("Unknown command '{}'", cmd);
+        false
+    }
+
+    fn handle_visual_mode(&mut self, key: crossterm::event::KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = Mode::Normal;
+                self.status_message = "NORMAL: h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, : command, q quit".to_string();
+            }
+            KeyCode::Char('d') => {
+                // Delete selected shapes
+                self.status_message = "Deleted selected shapes".to_string();
+                self.selected_shapes.clear();
+            }
+            KeyCode::Char('y') => {
+                // Copy selected shapes
+                self.status_message = "Copied selected shapes".to_string();
+            }
+            KeyCode::Char('p') => {
+                // Paste shapes
+                self.status_message = "Pasted shapes".to_string();
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_insert_mode(&mut self, key: crossterm::event::KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = Mode::Normal;
+                self.status_message = "NORMAL: h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, i insert, : command, q quit".to_string();
+            }
+            _ => {
+                // Handle text editing - simplified for now
+                self.status_message = "Text editing not fully implemented".to_string();
+            }
+        }
+    }
+
+    fn handle_command_mode(&mut self, key: crossterm::event::KeyEvent, current_cmd: String) -> bool {
+        match key.code {
+            KeyCode::Enter => {
+                // Add command to history if it's not empty and not already the last command
+                if !current_cmd.is_empty() {
+                    if self.command_history.last() != Some(&current_cmd) {
+                        self.command_history.push(current_cmd.clone());
+                    }
+                }
+                let should_exit = self.execute_command(&current_cmd);
+                self.mode = Mode::Normal;
+                self.history_index = None;
+                should_exit
+            }
+            KeyCode::Backspace => {
+                if current_cmd.is_empty() {
+                    self.mode = Mode::Normal;
+                    self.status_message = "h/j/k/l pan, +/- zoom, v visual, i insert, : command, q quit".to_string();
+                    self.history_index = None;
+                } else {
+                    let new_cmd = current_cmd[..current_cmd.len().saturating_sub(1)].to_string();
+                    self.mode = Mode::Command(new_cmd);
+                    self.history_index = None; // Reset history navigation when editing
+                }
+                false
+            }
+            KeyCode::Esc => {
+                self.mode = Mode::Normal;
+                self.status_message = "h/j/k/l pan, +/- zoom, v visual, i insert, : command, q quit".to_string();
+                self.history_index = None;
+                false
+            }
+            KeyCode::Up => {
+                if self.command_history.is_empty() {
+                    false
+                } else {
+                    let new_index = match self.history_index {
+                        None => self.command_history.len().saturating_sub(1),
+                        Some(idx) if idx > 0 => idx - 1,
+                        Some(_) => 0,
+                    };
+                    self.history_index = Some(new_index);
+                    let cmd = self.command_history[new_index].clone();
+                    self.mode = Mode::Command(cmd);
+                    false
+                }
+            }
+            KeyCode::Down => {
+                if let Some(idx) = self.history_index {
+                    if idx + 1 < self.command_history.len() {
+                        let new_index = idx + 1;
+                        self.history_index = Some(new_index);
+                        let cmd = self.command_history[new_index].clone();
+                        self.mode = Mode::Command(cmd);
+                    } else {
+                        // At the end, go back to empty command
+                        self.history_index = None;
+                        self.mode = Mode::Command(String::new());
+                    }
+                }
+                false
+            }
+            KeyCode::Char(c) => {
+                let new_cmd = format!("{}{}", current_cmd, c);
+                self.mode = Mode::Command(new_cmd);
+                self.history_index = None; // Reset history navigation when typing
+                false
+            }
+            _ => false
+        }
+    }
+
+    pub fn show_mappings(&mut self, mode: Option<Mode>) {
+        let mappings = if let Some(mode) = mode {
+            self.keymap.mappings_for_mode(&mode)
+        } else {
+            self.keymap.all_mappings().iter().map(|((_, k), c)| (k, c)).collect()
+        };
+
+        let mut lines = Vec::new();
+        for (key, command) in mappings {
+            lines.push(format!("{} -> {}", key, command.name()));
+        }
+
+        if lines.is_empty() {
+            self.status_message = "No mappings found".to_string();
+        } else {
+            self.status_message = format!("Mappings: {}", lines.join(", "));
+        }
+    }
+
+    pub fn handle_map_command(&mut self, args: &[&str]) {
+        if args.len() < 2 {
+            self.status_message = "Usage: map <mode> <key> <command> or :nmap <key> <command>. Use :map to list mappings.".to_string();
+            return;
+        }
+
+        let (mode, key_str, command_str) = if args.len() == 3 {
+            // :map <mode> <key> <command>
+            let mode = match args[0] {
+                "n" => Mode::Normal,
+                "v" => Mode::Visual,
+                "i" => Mode::Insert,
+                "c" => Mode::Command("".to_string()),
+                _ => {
+                    self.status_message = format!("Invalid mode '{}'. Use n, v, i, or c.", args[0]);
+                    return;
+                }
+            };
+            (mode, args[1], args[2])
+        } else {
+            self.status_message = "Usage: map <mode> <key> <command> or :nmap <key> <command>. Use :map to list mappings.".to_string();
+            return;
+        };
+
+        // Parse the key sequence
+        let key_seq = self.parse_key_sequence(key_str);
+        if key_seq.is_none() {
+            self.status_message = format!("Invalid key sequence '{}'", key_str);
+            return;
+        }
+        let key_seq = key_seq.unwrap();
+
+        // For now, we'll just map to existing commands. In a full implementation,
+        // we'd parse command_str to create new Command instances.
+        let command = match command_str {
+            "pan_left" => Command::PanLeft,
+            "pan_right" => Command::PanRight,
+            "pan_up" => Command::PanUp,
+            "pan_down" => Command::PanDown,
+            "zoom_in" => Command::ZoomIn,
+            "zoom_out" => Command::ZoomOut,
+            "center_viewport" => Command::CenterViewport,
+            "enter_visual_mode" => Command::EnterVisualMode,
+            "enter_insert_mode" => Command::EnterInsertMode,
+            "enter_command_mode" => Command::EnterCommandMode,
+            "quit" => Command::Quit,
+            _ => {
+                self.status_message = format!("Unknown command '{}'", command_str);
+                return;
+            }
+        };
+
+        self.keymap.insert(mode.clone(), key_seq, command);
+        self.status_message = format!("Mapped {} to {} in {:?} mode", key_str, command_str, mode);
+    }
+
+    pub fn handle_unmap_command(&mut self, args: &[&str], mode_override: Option<Mode>) {
+        if args.is_empty() {
+            self.status_message = "Usage: unmap <key>. Use :map to list mappings.".to_string();
+            return;
+        }
+
+        let key_str = args[0];
+        let key_seq = self.parse_key_sequence(key_str);
+        if key_seq.is_none() {
+            self.status_message = format!("Invalid key sequence '{}'", key_str);
+            return;
+        }
+        let key_seq = key_seq.unwrap();
+
+        let mode = mode_override.unwrap_or(Mode::Normal);
+
+        if self.keymap.remove(&mode, &key_seq).is_some() {
+            self.status_message = format!("Unmapped {} in {:?} mode", key_str, mode);
+        } else {
+            self.status_message = format!("No mapping found for {} in {:?} mode", key_str, mode);
+        }
+    }
+
+    fn parse_key_sequence(&self, s: &str) -> Option<KeySequence> {
+        // Simple parser for key sequences like "C-a", "S-x", "<Space>", etc.
+        if s.starts_with("C-") && s.len() == 3 {
+            let ch = s.chars().nth(2)?;
+            Some(KeySequence::ctrl(KeyCode::Char(ch)))
+        } else if s.starts_with("S-") && s.len() == 3 {
+            let ch = s.chars().nth(2)?;
+            Some(KeySequence::shift(KeyCode::Char(ch)))
+        } else if s == "<Space>" {
+            Some(KeySequence::simple(KeyCode::Char(' ')))
+        } else if s == "<Enter>" {
+            Some(KeySequence::simple(KeyCode::Enter))
+        } else if s == "<Esc>" {
+            Some(KeySequence::simple(KeyCode::Esc))
+        } else if s == "<BS>" {
+            Some(KeySequence::simple(KeyCode::Backspace))
+        } else if s.len() == 1 {
+            let ch = s.chars().next()?;
+            Some(KeySequence::simple(KeyCode::Char(ch)))
+        } else {
+            None
+        }
+    }
+
+
+
+    fn ui(&mut self, f: &mut Frame) {
+        let size = f.area();
+
+        // Update viewport sizes for all buffers that have viewports
+        let bottom_height = 2; // Info line + command line
+        for buffer in &mut self.buffers {
+            if let Some(viewport) = buffer.viewport_mut() {
+                viewport.width = size.width;
+                viewport.height = size.height.saturating_sub(bottom_height);
+            }
+        }
+
+        let constraints = vec![
+            Constraint::Min(1),      // Canvas
+            Constraint::Length(1),   // Info line
+            Constraint::Length(1),   // Command line
+        ];
+
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints(constraints)
+            .split(size);
+
+        // Canvas area - render current buffer
+        let canvas_area = chunks[0];
+        if self.current_buffer_index < self.buffers.len() {
+            if let Some(buffer) = self.buffers.get(self.current_buffer_index) {
+                buffer.render(canvas_area, f.buffer_mut(), &self.theme, self.image_backend.as_mut(), &self.commands, &self.keymap);
+            }
+        }
+
+        // Info line (buffer info and viewport info)
+        let buffer_info = if let Some(buffer) = self.current_buffer() {
+            format!("Buffer: {} ({}/{})", buffer.name(), self.current_buffer_index + 1, self.buffers.len())
+        } else {
+            "No buffers".to_string()
+        };
+
+        let viewport_info = if let Some(buffer) = self.current_buffer() {
+            if let Some(viewport) = buffer.viewport() {
+                format!(" | Zoom: {:.2}x | Pos: ({:.0}, {:.0})", viewport.zoom, viewport.x, viewport.y)
+            } else {
+                "".to_string()
+            }
+        } else {
+            "".to_string()
+        };
+
+        let info_line = Line::from(vec![
+            Span::styled(buffer_info, Style::default().fg(Color::White)),
+            Span::styled(viewport_info, Style::default().fg(Color::Cyan)),
+        ]);
+
+        let info = Paragraph::new(Text::from(info_line))
+            .style(Style::default().bg(self.theme.ui_bg).fg(self.theme.ui_fg));
+        f.render_widget(info, chunks[1]);
+
+        // Command line (always visible at bottom)
+        let command_text = match &self.mode {
+            Mode::Command(cmd) => format!(":{}", cmd),
+            Mode::Normal => "NORMAL".to_string(),
+            Mode::Visual => "VISUAL".to_string(),
+            Mode::Insert => "INSERT".to_string(),
+            Mode::Help => "HELP".to_string(),
+        };
+        let command_line = Paragraph::new(command_text)
+            .style(Style::default().fg(self.theme.ui_fg).bg(self.theme.canvas_bg));
+        f.render_widget(command_line, chunks[2]);
+    }
+}
