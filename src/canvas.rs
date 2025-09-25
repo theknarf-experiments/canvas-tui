@@ -2,16 +2,373 @@ use crate::images::ImageBackend;
 use crate::ocif::{Node, OcifDocument, Resource};
 use crate::theme::Theme;
 use crate::tldraw::TldrawSnapshot;
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
-use ratatui::style::{Color, Style};
+
+use ratatui::style::Color;
+use ratatui::widgets::canvas::{Canvas, Circle, Line, Rectangle, Context};
 use ratatui::widgets::Widget;
 use std::collections::HashMap;
 
+/// Flip the Y coordinates of a line to correct upside down characters
+fn flip_line_y(line: Line, bottom: f64, height: f64) -> Line {
+    Line {
+        x1: line.x1,
+        y1: bottom + height - (line.y1 - bottom),
+        x2: line.x2,
+        y2: bottom + height - (line.y2 - bottom),
+        color: line.color,
+    }
+}
+
+/// Draw a character using vector graphics (lines)
+fn draw_character_vector(ctx: &mut Context, x: f64, y: f64, width: f64, height: f64, ch: char, color: Color) {
+    let raw_lines: Vec<Line> = match ch {
+        'A' | 'a' => {
+            // Draw A: two diagonals and crossbar
+            vec![
+                Line { x1: x, y1: y, x2: x + width / 2.0, y2: y + height, color },
+                Line { x1: x + width / 2.0, y1: y + height, x2: x + width, y2: y, color },
+                Line { x1: x + width / 4.0, y1: y + height / 2.0, x2: x + 3.0 * width / 4.0, y2: y + height / 2.0, color },
+            ]
+        }
+        'B' | 'b' => {
+            // Draw B: vertical line with two bumps
+            vec![
+                Line { x1: x, y1: y, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y, x2: x + width * 0.8, y2: y + height / 4.0, color },
+                Line { x1: x + width * 0.8, y1: y + height / 4.0, x2: x, y2: y + height / 2.0, color },
+                Line { x1: x, y1: y + height / 2.0, x2: x + width * 0.8, y2: y + 3.0 * height / 4.0, color },
+                Line { x1: x + width * 0.8, y1: y + 3.0 * height / 4.0, x2: x, y2: y + height, color },
+            ]
+        }
+        'C' | 'c' => {
+            // Draw C: curved shape
+            vec![
+                Line { x1: x + width * 0.2, y1: y, x2: x, y2: y + height * 0.3, color },
+                Line { x1: x, y1: y + height * 0.7, x2: x + width * 0.2, y2: y + height, color },
+                Line { x1: x, y1: y + height * 0.3, x2: x, y2: y + height * 0.7, color },
+            ]
+        }
+        'D' | 'd' => {
+            // Draw D: vertical line with curve
+            vec![
+                Line { x1: x, y1: y, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y, x2: x + width * 0.7, y2: y + height / 4.0, color },
+                Line { x1: x + width * 0.7, y1: y + height / 4.0, x2: x + width, y2: y + height / 2.0, color },
+                Line { x1: x + width, y1: y + height / 2.0, x2: x + width * 0.7, y2: y + 3.0 * height / 4.0, color },
+                Line { x1: x + width * 0.7, y1: y + 3.0 * height / 4.0, x2: x, y2: y + height, color },
+            ]
+        }
+        'E' | 'e' => {
+            // Draw E: three horizontal lines with vertical
+            vec![
+                Line { x1: x, y1: y, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y, x2: x + width, y2: y, color },
+                Line { x1: x, y1: y + height / 2.0, x2: x + width * 0.7, y2: y + height / 2.0, color },
+                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
+            ]
+        }
+        'F' | 'f' => {
+            // Draw F: two horizontal lines with vertical
+            vec![
+                Line { x1: x, y1: y, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y, x2: x + width, y2: y, color },
+                Line { x1: x, y1: y + height / 2.0, x2: x + width * 0.7, y2: y + height / 2.0, color },
+            ]
+        }
+        'G' | 'g' => {
+            // Draw G: C with middle bar
+            vec![
+                Line { x1: x + width * 0.2, y1: y, x2: x, y2: y + height * 0.3, color },
+                Line { x1: x, y1: y + height * 0.7, x2: x + width * 0.2, y2: y + height, color },
+                Line { x1: x, y1: y + height * 0.3, x2: x, y2: y + height * 0.7, color },
+                Line { x1: x + width * 0.5, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
+                Line { x1: x + width, y1: y + height / 2.0, x2: x + width, y2: y + height, color },
+            ]
+        }
+        'H' | 'h' => {
+            // Draw H: vertical lines with crossbar
+            vec![
+                Line { x1: x, y1: y, x2: x, y2: y + height, color },
+                Line { x1: x + width, y1: y, x2: x + width, y2: y + height, color },
+                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
+            ]
+        }
+        'I' | 'i' => {
+            // Draw I: vertical line with serifs
+            vec![
+                Line { x1: x + width / 2.0, y1: y, x2: x + width / 2.0, y2: y + height, color },
+                Line { x1: x, y1: y, x2: x + width, y2: y, color },
+                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
+            ]
+        }
+        'J' | 'j' => {
+            // Draw J: hook shape
+            vec![
+                Line { x1: x + width * 0.7, y1: y, x2: x + width, y2: y, color },
+                Line { x1: x + width, y1: y, x2: x + width, y2: y + height * 0.7, color },
+                Line { x1: x + width, y1: y + height * 0.7, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y + height * 0.8, x2: x, y2: y + height, color },
+            ]
+        }
+        'K' | 'k' => {
+            // Draw K: vertical with diagonals
+            vec![
+                Line { x1: x, y1: y, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y, color },
+                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y + height, color },
+            ]
+        }
+        'L' | 'l' => {
+            // Draw L: vertical with bottom horizontal
+            vec![
+                Line { x1: x, y1: y, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
+            ]
+        }
+        'M' | 'm' => {
+            // Draw M: two peaks
+            vec![
+                Line { x1: x, y1: y + height, x2: x + width / 2.0, y2: y, color },
+                Line { x1: x + width / 2.0, y1: y, x2: x + width, y2: y + height, color },
+                Line { x1: x + width / 2.0, y1: y, x2: x + width / 2.0, y2: y + height, color },
+            ]
+        }
+        'N' | 'n' => {
+            // Draw N: diagonal
+            vec![
+                Line { x1: x, y1: y + height, x2: x, y2: y, color },
+                Line { x1: x + width, y1: y, x2: x + width, y2: y + height, color },
+                Line { x1: x, y1: y + height, x2: x + width, y2: y, color },
+            ]
+        }
+        'O' | 'o' => {
+            // Draw O: ellipse approximation
+            vec![
+                Line { x1: x + width * 0.2, y1: y, x2: x + width * 0.8, y2: y, color },
+                Line { x1: x + width * 0.2, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
+                Line { x1: x, y1: y + height * 0.2, x2: x, y2: y + height * 0.8, color },
+                Line { x1: x + width, y1: y + height * 0.2, x2: x + width, y2: y + height * 0.8, color },
+            ]
+        }
+        'P' | 'p' => {
+            // Draw P: vertical with bump
+            vec![
+                Line { x1: x, y1: y, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y, x2: x + width * 0.8, y2: y, color },
+                Line { x1: x + width * 0.8, y1: y, x2: x + width, y2: y + height / 4.0, color },
+                Line { x1: x + width, y1: y + height / 4.0, x2: x + width * 0.8, y2: y + height / 2.0, color },
+                Line { x1: x + width * 0.8, y1: y + height / 2.0, x2: x, y2: y + height / 2.0, color },
+            ]
+        }
+        'Q' | 'q' => {
+            // Draw Q: O with tail
+            vec![
+                Line { x1: x + width * 0.2, y1: y, x2: x + width * 0.8, y2: y, color },
+                Line { x1: x + width * 0.2, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
+                Line { x1: x, y1: y + height * 0.2, x2: x, y2: y + height * 0.8, color },
+                Line { x1: x + width, y1: y + height * 0.2, x2: x + width, y2: y + height * 0.8, color },
+                Line { x1: x + width * 0.6, y1: y + height * 0.8, x2: x + width, y2: y + height, color },
+            ]
+        }
+        'R' | 'r' => {
+            // Draw R: P with diagonal
+            vec![
+                Line { x1: x, y1: y, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y, x2: x + width * 0.8, y2: y, color },
+                Line { x1: x + width * 0.8, y1: y, x2: x + width, y2: y + height / 4.0, color },
+                Line { x1: x + width, y1: y + height / 4.0, x2: x + width * 0.8, y2: y + height / 2.0, color },
+                Line { x1: x + width * 0.8, y1: y + height / 2.0, x2: x, y2: y + height / 2.0, color },
+                Line { x1: x + width * 0.8, y1: y + height / 2.0, x2: x + width, y2: y + height, color },
+            ]
+        }
+        'S' | 's' => {
+            // Draw S: wavy shape
+            vec![
+                Line { x1: x + width, y1: y, x2: x + width * 0.2, y2: y + height / 4.0, color },
+                Line { x1: x + width * 0.2, y1: y + height / 4.0, x2: x, y2: y + height / 2.0, color },
+                Line { x1: x, y1: y + height / 2.0, x2: x + width * 0.8, y2: y + 3.0 * height / 4.0, color },
+                Line { x1: x + width * 0.8, y1: y + 3.0 * height / 4.0, x2: x, y2: y + height, color },
+            ]
+        }
+        'T' | 't' => {
+            // Draw T: horizontal top with vertical
+            vec![
+                Line { x1: x, y1: y, x2: x + width, y2: y, color },
+                Line { x1: x + width / 2.0, y1: y, x2: x + width / 2.0, y2: y + height, color },
+            ]
+        }
+        'U' | 'u' => {
+            // Draw U: vertical sides with bottom
+            vec![
+                Line { x1: x, y1: y, x2: x, y2: y + height * 0.8, color },
+                Line { x1: x + width, y1: y, x2: x + width, y2: y + height * 0.8, color },
+                Line { x1: x, y1: y + height * 0.8, x2: x + width, y2: y + height, color },
+            ]
+        }
+        'V' | 'v' => {
+            // Draw V: two diagonals
+            vec![
+                Line { x1: x, y1: y, x2: x + width / 2.0, y2: y + height, color },
+                Line { x1: x + width / 2.0, y1: y + height, x2: x + width, y2: y, color },
+            ]
+        }
+        'W' | 'w' => {
+            // Draw W: three peaks
+            vec![
+                Line { x1: x, y1: y, x2: x + width / 3.0, y2: y + height, color },
+                Line { x1: x + width / 3.0, y1: y + height, x2: x + 2.0 * width / 3.0, y2: y, color },
+                Line { x1: x + 2.0 * width / 3.0, y1: y, x2: x + width, y2: y + height, color },
+            ]
+        }
+        'X' | 'x' => {
+            // Draw X: two diagonals
+            vec![
+                Line { x1: x, y1: y, x2: x + width, y2: y + height, color },
+                Line { x1: x + width, y1: y, x2: x, y2: y + height, color },
+            ]
+        }
+        'Y' | 'y' => {
+            // Draw Y: V with stem
+            vec![
+                Line { x1: x, y1: y, x2: x + width / 2.0, y2: y + height / 2.0, color },
+                Line { x1: x + width / 2.0, y1: y + height / 2.0, x2: x + width, y2: y, color },
+                Line { x1: x + width / 2.0, y1: y + height / 2.0, x2: x + width / 2.0, y2: y + height, color },
+            ]
+        }
+        'Z' | 'z' => {
+            // Draw Z: zig zag
+            vec![
+                Line { x1: x, y1: y, x2: x + width, y2: y, color },
+                Line { x1: x + width, y1: y, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
+            ]
+        }
+        '0' => {
+            // Draw 0: O with diagonal
+            vec![
+                Line { x1: x + width * 0.2, y1: y, x2: x + width * 0.8, y2: y, color },
+                Line { x1: x + width * 0.2, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
+                Line { x1: x, y1: y + height * 0.2, x2: x, y2: y + height * 0.8, color },
+                Line { x1: x + width, y1: y + height * 0.2, x2: x + width, y2: y + height * 0.8, color },
+                Line { x1: x, y1: y, x2: x + width, y2: y + height, color },
+            ]
+        }
+        '1' => {
+            // Draw 1: vertical with serif
+            vec![
+                Line { x1: x + width / 2.0, y1: y, x2: x + width / 2.0, y2: y + height, color },
+                Line { x1: x + width / 4.0, y1: y + height / 4.0, x2: x + width / 2.0, y2: y, color },
+                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
+            ]
+        }
+        '2' => {
+            // Draw 2: curved shape
+            vec![
+                Line { x1: x, y1: y, x2: x + width, y2: y, color },
+                Line { x1: x + width, y1: y, x2: x + width, y2: y + height / 2.0, color },
+                Line { x1: x + width, y1: y + height / 2.0, x2: x, y2: y + height / 2.0, color },
+                Line { x1: x, y1: y + height / 2.0, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
+            ]
+        }
+        '3' => {
+            // Draw 3: two curves
+            vec![
+                Line { x1: x, y1: y, x2: x + width, y2: y, color },
+                Line { x1: x + width, y1: y, x2: x + width, y2: y + height / 2.0, color },
+                Line { x1: x + width / 2.0, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
+                Line { x1: x + width, y1: y + height / 2.0, x2: x + width, y2: y + height, color },
+                Line { x1: x, y1: y + height, x2: x + width, y2: y + height, color },
+            ]
+        }
+        '4' => {
+            // Draw 4: vertical with diagonals
+            vec![
+                Line { x1: x + width * 0.7, y1: y, x2: x + width * 0.7, y2: y + height, color },
+                Line { x1: x + width * 0.7, y1: y, x2: x, y2: y + height / 2.0, color },
+                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
+            ]
+        }
+        '5' => {
+            // Draw 5: S shape
+            vec![
+                Line { x1: x + width, y1: y, x2: x, y2: y, color },
+                Line { x1: x, y1: y, x2: x, y2: y + height / 2.0, color },
+                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
+                Line { x1: x + width, y1: y + height / 2.0, x2: x + width, y2: y + height, color },
+                Line { x1: x + width, y1: y + height, x2: x, y2: y + height, color },
+            ]
+        }
+        '6' => {
+            // Draw 6: curved
+            vec![
+                Line { x1: x + width * 0.2, y1: y, x2: x + width, y2: y, color },
+                Line { x1: x, y1: y + height * 0.2, x2: x, y2: y + height, color },
+                Line { x1: x, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
+                Line { x1: x + width * 0.8, y1: y + height, x2: x + width, y2: y + height * 0.8, color },
+                Line { x1: x + width, y1: y + height * 0.8, x2: x + width, y2: y + height * 0.2, color },
+            ]
+        }
+        '7' => {
+            // Draw 7: diagonal with top
+            vec![
+                Line { x1: x, y1: y, x2: x + width, y2: y, color },
+                Line { x1: x + width, y1: y, x2: x, y2: y + height, color },
+            ]
+        }
+        '8' => {
+            // Draw 8: two circles
+            vec![
+                Line { x1: x + width * 0.2, y1: y, x2: x + width * 0.8, y2: y, color },
+                Line { x1: x + width * 0.8, y1: y, x2: x + width, y2: y + height * 0.25, color },
+                Line { x1: x, y1: y + height / 2.0, x2: x + width, y2: y + height / 2.0, color },
+                Line { x1: x + width, y1: y + height * 0.75, x2: x + width * 0.8, y2: y + height, color },
+                Line { x1: x + width * 0.2, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
+                Line { x1: x, y1: y + height * 0.25, x2: x, y2: y + height * 0.25, color },
+                Line { x1: x, y1: y + height * 0.75, x2: x, y2: y + height * 0.75, color },
+                Line { x1: x + width, y1: y + height * 0.25, x2: x + width, y2: y + height * 0.25, color },
+                Line { x1: x + width, y1: y + height * 0.75, x2: x + width, y2: y + height * 0.75, color },
+            ]
+        }
+        '9' => {
+            // Draw 9: inverted 6
+            vec![
+                Line { x1: x, y1: y + height, x2: x + width * 0.8, y2: y + height, color },
+                Line { x1: x + width, y1: y, x2: x + width, y2: y + height * 0.8, color },
+                Line { x1: x, y1: y, x2: x + width * 0.8, y2: y, color },
+                Line { x1: x, y1: y + height * 0.2, x2: x, y2: y + height, color },
+                Line { x1: x + width * 0.2, y1: y, x2: x, y2: y + height * 0.2, color },
+            ]
+        }
+        _ => {
+            // Fallback to rectangle for unsupported characters
+            vec![]
+        }
+    };
+
+    // For unsupported characters, draw rectangle
+    if raw_lines.is_empty() {
+        let char_rect = Rectangle {
+            x,
+            y,
+            width,
+            height,
+            color,
+        };
+        ctx.draw(&char_rect);
+    } else {
+        // Flip Y coordinates to correct upside down characters
+        for line in &raw_lines {
+            let flipped_line = flip_line_y(line.clone(), y, height);
+            ctx.draw(&flipped_line);
+        }
+    }
+}
+
 /// Canvas widget that renders infinite canvas content
 pub struct CanvasWidget<'a> {
-    pub document: CanvasDocument,
-    pub viewport: Viewport,
+    pub document: &'a CanvasDocument,
+    pub viewport: &'a Viewport,
     pub image_backend: &'a mut dyn ImageBackend,
     pub theme: &'a Theme,
 }
@@ -33,6 +390,202 @@ impl Default for Viewport {
             zoom: 1.0,
             width: 80,
             height: 24,
+        }
+    }
+}
+
+impl<'a> CanvasWidget<'a> {
+    /// Render the canvas to the given area and buffer
+    pub fn render(self, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
+        match self.document {
+            CanvasDocument::Text(text) => {
+                // For text documents, render directly to buffer since Canvas doesn't support text
+                self.render_text_document(text, area, buf);
+            }
+            _ => {
+                // For graphic documents, use Canvas widget
+                let canvas_width = area.width as f64 / self.viewport.zoom;
+                let canvas_height = area.height as f64 / self.viewport.zoom;
+                let x_bounds = [self.viewport.x, self.viewport.x + canvas_width];
+                let y_bounds = [-self.viewport.y - canvas_height, -self.viewport.y]; // Flip Y bounds to match flipped coordinates
+
+                // Collect shapes before moving self
+                let all_shapes = self.document.get_shapes();
+                let theme = self.theme;
+
+                let canvas = Canvas::default()
+                    .x_bounds(x_bounds)
+                    .y_bounds(y_bounds)
+                    .paint(move |ctx| {
+                        for shape in &all_shapes {
+                            Self::draw_shape_static(ctx, shape, theme);
+                        }
+                    });
+                canvas.render(area, buf);
+            }
+        }
+    }
+
+    fn render_text_document(&self, text: &str, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
+        let lines: Vec<&str> = text.split('\n').collect();
+        for (i, line) in lines.iter().enumerate() {
+            let y = area.top() + i as u16;
+            if y >= area.bottom() {
+                break;
+            }
+            for (j, ch) in line.chars().enumerate() {
+                let x = area.left() + j as u16;
+                if x >= area.right() {
+                    break;
+                }
+                buf.cell_mut((x, y)).unwrap()
+                    .set_char(ch)
+                    .set_fg(self.theme.ui_fg);
+            }
+        }
+    }
+
+
+
+
+
+    fn draw_shape_static(ctx: &mut ratatui::widgets::canvas::Context, shape: &CanvasShape, theme: &Theme) {
+        let x = shape.x;
+        let y = -shape.y; // Flip Y coordinate to match screen coordinates (Y increases down)
+        let width = shape.width;
+        let height = shape.height;
+
+        match &shape.shape_type {
+            ShapeType::Rectangle => {
+                // Draw a rectangle outline
+                let rect = Rectangle {
+                    x,
+                    y,
+                    width,
+                    height,
+                    color: shape.style.stroke_color(theme).unwrap_or(theme.default_stroke),
+                };
+                ctx.draw(&rect);
+            }
+            ShapeType::Oval => {
+                // Draw a circle/ellipse approximation
+                let radius = (width.min(height) / 2.0) as f64;
+                let center_x = x + width / 2.0;
+                let center_y = y + height / 2.0;
+                let circle = Circle {
+                    x: center_x,
+                    y: center_y,
+                    radius,
+                    color: shape.style.stroke_color(theme).unwrap_or(theme.default_stroke),
+                };
+                ctx.draw(&circle);
+            }
+            ShapeType::Text { content, size, rotation, color } => {
+                // Get text color
+                let text_color = if let Some(color_name) = color {
+                    parse_color(color_name, theme).unwrap_or(theme.ui_fg)
+                } else {
+                    shape.style.stroke_color(theme).unwrap_or(theme.ui_fg)
+                };
+
+                // Base character dimensions (in canvas units) - increased for visibility
+                let char_width = 20.0;
+                let char_height = 30.0;
+                let scale_factor = size / 16.0; // Assume 16.0 is default size
+
+                // Scaled character dimensions
+                let scaled_char_width = char_width * scale_factor;
+                let scaled_char_height = char_height * scale_factor;
+
+                // Rotation is stored in radians from Tldraw, positive is counterclockwise
+                let rotation_rad = rotation;
+
+                // Draw each character
+                let lines: Vec<&str> = content.split('\n').collect();
+                for (line_idx, line) in lines.iter().enumerate() {
+                    for (char_idx, ch) in line.chars().enumerate() {
+                        if ch.is_whitespace() {
+                            continue; // Skip whitespace for now
+                        }
+
+                        // Calculate character position relative to text origin
+                        let char_x = char_idx as f64 * scaled_char_width;
+                        let char_y = line_idx as f64 * scaled_char_height;
+
+                        // Apply rotation around the text origin
+                        let rotated_x = char_x * rotation_rad.cos() - char_y * rotation_rad.sin();
+                        let rotated_y = char_x * rotation_rad.sin() + char_y * rotation_rad.cos();
+
+                        // Position relative to shape origin and apply Y flip
+                        let final_x = x + rotated_x;
+                        let final_y = y - rotated_y; // Flip Y for proper rotation
+
+                        // Draw a rectangle for each character with different patterns based on character
+                        let (width_factor, height_factor) = match ch {
+                            ' ' => (0.0, 0.0), // Skip spaces entirely
+                            'i' | 'l' | 't' | 'f' | 'j' | 'r' => (0.4, 1.0), // Narrow characters
+                            'm' | 'w' | 'M' | 'W' => (1.2, 1.0), // Wide characters
+                            _ => (0.8, 1.0), // Normal characters
+                        };
+
+                        if width_factor > 0.0 {
+                            draw_character_vector(ctx, final_x, final_y, scaled_char_width * width_factor, scaled_char_height * height_factor, ch, text_color);
+                        }
+                    }
+                }
+            }
+            ShapeType::Image => {
+                // Draw a placeholder rectangle
+                let rect = Rectangle {
+                    x,
+                    y,
+                    width,
+                    height,
+                    color: theme.default_stroke,
+                };
+                ctx.draw(&rect);
+            }
+            ShapeType::Arrow { start, end } => {
+                // Draw a line for the arrow
+                let line = Line {
+                    x1: start.0,
+                    y1: -start.1, // Flip Y
+                    x2: end.0,
+                    y2: -end.1, // Flip Y
+                    color: shape.style.stroke_color(theme).unwrap_or(theme.default_stroke),
+                };
+                ctx.draw(&line);
+            }
+            ShapeType::Draw(segments) => {
+                // Draw line segments
+                for segment in segments {
+                    if segment.len() >= 2 {
+                        for i in 0..segment.len() - 1 {
+                            let p1 = segment[i];
+                            let p2 = segment[i + 1];
+                            let line = Line {
+                                x1: x + p1.0,
+                                y1: y - p1.1, // Flip relative Y coordinate
+                                x2: x + p2.0,
+                                y2: y - p2.1, // Flip relative Y coordinate
+                                color: shape.style.stroke_color(theme).unwrap_or(theme.default_stroke),
+                            };
+                            ctx.draw(&line);
+                        }
+                    }
+                }
+            }
+            ShapeType::Unknown => {
+                // Draw a simple rectangle
+                let rect = Rectangle {
+                    x,
+                    y,
+                    width,
+                    height,
+                    color: theme.default_stroke,
+                };
+                ctx.draw(&rect);
+            }
         }
     }
 }
@@ -79,7 +632,12 @@ impl CanvasDocument {
                     y: 10.0,
                     width: 800.0, // Wide enough for text
                     height: 600.0, // Tall enough for text
-                    shape_type: ShapeType::Text(text.clone()),
+                    shape_type: ShapeType::Text {
+                        content: text.clone(),
+                        size: 16.0,
+                        rotation: 0.0,
+                        color: None,
+                    },
                     resource_id: None,
                     style: ShapeStyle::default(),
                 }]
@@ -185,7 +743,12 @@ pub enum ShapeType {
     Rectangle,
     Oval,
     Arrow { start: (f64, f64), end: (f64, f64) },
-    Text(String),
+    Text {
+        content: String,
+        size: f64,
+        rotation: f64,
+        color: Option<String>,
+    },
     Image,
     Draw(Vec<Vec<(f64, f64)>>), // Vec of segments, each segment is a vec of (x,y) points
     Unknown,
@@ -243,7 +806,12 @@ impl CanvasShape {
                         let text = ext.properties.get("text")
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
-                        ShapeType::Text(text.to_string())
+                        ShapeType::Text {
+                            content: text.to_string(),
+                            size: 16.0,
+                            rotation: 0.0,
+                            color: None,
+                        }
                     }
                     "@ocif/node/arrow" => {
                         // Extract arrow start/end from extension
@@ -304,6 +872,7 @@ impl CanvasShape {
 
         let x = record.properties.get("x")?.as_f64().unwrap_or(0.0);
         let y = record.properties.get("y")?.as_f64().unwrap_or(0.0);
+        let rotation = record.properties.get("rotation").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let props = match record.properties.get("props") {
             Some(val) => match val.as_object() {
                 Some(obj) => obj,
@@ -396,7 +965,7 @@ impl CanvasShape {
             }
             "text" => {
                 // Try simple text first, then richText
-                let text = if let Some(simple_text) = props.get("text").and_then(|v| v.as_str()) {
+                let content = if let Some(simple_text) = props.get("text").and_then(|v| v.as_str()) {
                     simple_text.to_string()
                 } else if let Some(rich_text) = props.get("richText") {
                     // Extract text from richText structure
@@ -404,7 +973,23 @@ impl CanvasShape {
                 } else {
                     "".to_string()
                 };
-                ShapeType::Text(text)
+                // Handle Tldraw text size format: size string + scale factor
+                let base_size = match props.get("size").and_then(|v| v.as_str()) {
+                    Some("s") => 12.0,  // small
+                    Some("m") => 16.0,  // medium
+                    Some("l") => 24.0,  // large
+                    Some("xl") => 32.0, // extra large
+                    _ => 16.0, // default
+                };
+                let scale = props.get("scale").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                let size = base_size * scale;
+                let color = props.get("color").and_then(|v| v.as_str()).map(|s| s.to_string());
+                ShapeType::Text {
+                    content,
+                    size,
+                    rotation,
+                    color,
+                }
             }
             "image" => ShapeType::Image,
             "arrow" => {
@@ -491,251 +1076,3 @@ fn parse_color(color_str: &str, theme: &Theme) -> Option<Color> {
     Some(theme.default_stroke)
 }
 
-impl<'a> Widget for CanvasWidget<'a> {
-    fn render(self, area: Rect, buf: &mut Buffer) {
-        // Clear the area with theme background
-        for y in area.top()..area.bottom() {
-            for x in area.left()..area.right() {
-                buf.cell_mut((x as u16, y as u16)).unwrap()
-                    .set_char(' ')
-                    .set_bg(self.theme.canvas_bg);
-            }
-        }
-
-        // Render shapes
-        for shape in self.document.get_shapes() {
-            self.render_shape(&shape, area, buf);
-        }
-    }
-}
-
-impl<'a> CanvasWidget<'a> {
-    fn render_shape(&self, shape: &CanvasShape, area: Rect, buf: &mut Buffer) {
-        // Convert canvas coordinates to screen coordinates
-        let screen_x = ((shape.x - self.viewport.x) * self.viewport.zoom) as i16 + area.left() as i16;
-        let screen_y = ((shape.y - self.viewport.y) * self.viewport.zoom) as i16 + area.top() as i16;
-        let screen_width = (shape.width * self.viewport.zoom) as u16;
-        let screen_height = (shape.height * self.viewport.zoom) as u16;
-
-        // Skip if completely outside viewport
-        // For draw shapes, be more lenient since they can extend far beyond nominal bounds
-        let skip_shape = match &shape.shape_type {
-            ShapeType::Draw(_) => {
-                // For draw shapes, only skip if way outside viewport (500 pixel margin)
-                screen_x + 500 <= area.left() as i16 ||
-                screen_x - 500 >= area.right() as i16 ||
-                screen_y + 500 <= area.top() as i16 ||
-                screen_y - 500 >= area.bottom() as i16
-            }
-            _ => {
-                // For other shapes, use normal bounds check
-                screen_x + screen_width as i16 <= area.left() as i16 ||
-                screen_x >= area.right() as i16 ||
-                screen_y + screen_height as i16 <= area.top() as i16 ||
-                screen_y >= area.bottom() as i16
-            }
-        };
-
-        if skip_shape {
-            return;
-        }
-
-        match &shape.shape_type {
-            ShapeType::Rectangle => {
-                self.render_rectangle(screen_x, screen_y, screen_width, screen_height, &shape.style, self.theme, buf);
-            }
-            ShapeType::Oval => {
-                self.render_oval(screen_x, screen_y, screen_width, screen_height, &shape.style, self.theme, buf);
-            }
-            ShapeType::Text(text) => {
-                self.render_text(screen_x, screen_y, text, self.theme, buf);
-            }
-            ShapeType::Image => {
-                if let Some(resource_id) = &shape.resource_id {
-                    self.render_image_placeholder(screen_x, screen_y, screen_width, screen_height, resource_id, self.theme, buf);
-                }
-            }
-            ShapeType::Arrow { start, end } => {
-                self.render_arrow(*start, *end, &shape.style, self.theme, buf);
-            }
-            ShapeType::Draw(segments) => {
-                self.render_draw(segments, shape.x, shape.y, &shape.style, self.theme, buf);
-            }
-            ShapeType::Unknown => {
-                // Render as a simple box
-                self.render_rectangle(screen_x, screen_y, screen_width, screen_height, &ShapeStyle::default(), self.theme, buf);
-            }
-        }
-    }
-
-    fn render_rectangle(&self, x: i16, y: i16, width: u16, height: u16, style: &ShapeStyle, theme: &Theme, buf: &mut Buffer) {
-        let start_x = x.max(0) as u16;
-        let start_y = y.max(0) as u16;
-        let end_x = (x + width as i16).min(buf.area.width as i16) as u16;
-        let end_y = (y + height as i16).min(buf.area.height as i16) as u16;
-
-        let stroke_color = style.stroke_color(theme).unwrap_or(theme.default_stroke);
-
-        // Draw border
-        for dx in start_x..end_x {
-            if dx >= start_x && dx < end_x {
-                // Top and bottom
-                if start_y < end_y {
-                    buf.cell_mut((dx, start_y)).unwrap().set_char('─').set_style(Style::default().fg(stroke_color));
-                    if end_y > start_y + 1 {
-                        buf.cell_mut((dx, end_y - 1)).unwrap().set_char('─').set_style(Style::default().fg(stroke_color));
-                    }
-                }
-            }
-        }
-
-        for dy in start_y..end_y {
-            if dy >= start_y && dy < end_y {
-                // Left and right
-                if start_x < end_x {
-                    buf.cell_mut((start_x, dy)).unwrap().set_char('│').set_style(Style::default().fg(stroke_color));
-                    if end_x > start_x + 1 {
-                        buf.cell_mut((end_x - 1, dy)).unwrap().set_char('│').set_style(Style::default().fg(stroke_color));
-                    }
-                }
-            }
-        }
-
-        // Corners
-        if start_x < end_x && start_y < end_y {
-            buf.cell_mut((start_x, start_y)).unwrap().set_char('┌').set_style(Style::default().fg(stroke_color));
-            buf.cell_mut((end_x - 1, start_y)).unwrap().set_char('┐').set_style(Style::default().fg(stroke_color));
-            buf.cell_mut((start_x, end_y - 1)).unwrap().set_char('└').set_style(Style::default().fg(stroke_color));
-            buf.cell_mut((end_x - 1, end_y - 1)).unwrap().set_char('┘').set_style(Style::default().fg(stroke_color));
-        }
-    }
-
-    fn render_oval(&self, x: i16, y: i16, width: u16, height: u16, style: &ShapeStyle, theme: &Theme, buf: &mut Buffer) {
-        // Simple oval approximation using characters
-        let radius_x = width as f64 / 2.0;
-        let radius_y = height as f64 / 2.0;
-        let fill_color = style.fill_color(theme).unwrap_or(theme.default_stroke);
-
-        for dy in 0..height as i16 {
-            for dx in 0..width as i16 {
-                let px = x + dx;
-                let py = y + dy;
-                if px >= 0 && px < buf.area.width as i16 && py >= 0 && py < buf.area.height as i16 {
-                    let rel_x = dx as f64 - radius_x;
-                    let rel_y = dy as f64 - radius_y;
-                    if (rel_x * rel_x) / (radius_x * radius_x) + (rel_y * rel_y) / (radius_y * radius_y) <= 1.0 {
-                        buf.cell_mut((px as u16, py as u16)).unwrap().set_char('█').set_style(Style::default().fg(fill_color));
-                    }
-                }
-            }
-        }
-    }
-
-    fn render_text(&self, x: i16, y: i16, text: &str, theme: &Theme, buf: &mut Buffer) {
-        let lines: Vec<&str> = text.split('\n').collect();
-        for (i, line) in lines.iter().enumerate() {
-            let py = y + i as i16;
-            if py >= 0 && py < buf.area.height as i16 {
-                for (j, ch) in line.chars().enumerate() {
-                    let px = x + j as i16;
-                    if px >= 0 && px < buf.area.width as i16 {
-                        buf.cell_mut((px as u16, py as u16)).unwrap()
-                            .set_char(ch)
-                            .set_fg(theme.ui_fg);
-                    }
-                }
-            }
-        }
-    }
-
-    fn render_image_placeholder(&self, x: i16, y: i16, width: u16, height: u16, resource_id: &str, theme: &Theme, buf: &mut Buffer) {
-        // Render a placeholder box with the resource ID
-        let text = format!("[IMG:{}]", resource_id);
-        self.render_text(x, y, &text, theme, buf);
-
-        // Draw a simple border
-        self.render_rectangle(x - 1, y - 1, width + 2, height + 2, &ShapeStyle::default(), theme, buf);
-    }
-
-    fn render_draw(&self, segments: &Vec<Vec<(f64, f64)>>, shape_x: f64, shape_y: f64, style: &ShapeStyle, theme: &Theme, buf: &mut Buffer) {
-        let stroke_color = style.stroke_color(theme).unwrap_or(theme.default_stroke);
-
-        for segment in segments {
-            if segment.len() < 2 {
-                continue;
-            }
-
-            // Draw lines between consecutive points in the segment
-            for i in 0..segment.len() - 1 {
-                let start = (shape_x + segment[i].0, shape_y + segment[i].1);
-                let end = (shape_x + segment[i + 1].0, shape_y + segment[i + 1].1);
-
-                let start_x = ((start.0 - self.viewport.x) * self.viewport.zoom) as i16;
-                let start_y = ((start.1 - self.viewport.y) * self.viewport.zoom) as i16;
-                let end_x = ((end.0 - self.viewport.x) * self.viewport.zoom) as i16;
-                let end_y = ((end.1 - self.viewport.y) * self.viewport.zoom) as i16;
-
-                // Bresenham's line algorithm (simplified)
-                let dx = (end_x - start_x).abs();
-                let dy = (end_y - start_y).abs();
-                let sx = if start_x < end_x { 1 } else { -1 };
-                let sy = if start_y < end_y { 1 } else { -1 };
-                let mut err = dx - dy;
-
-                let mut x = start_x;
-                let mut y = start_y;
-
-                while x >= 0 && x < buf.area.width as i16 && y >= 0 && y < buf.area.height as i16 {
-                    buf.cell_mut((x as u16, y as u16)).unwrap().set_char('█').set_style(Style::default().fg(stroke_color));
-
-                    if x == end_x && y == end_y { break; }
-
-                    let e2 = 2 * err;
-                    if e2 > -dy {
-                        err -= dy;
-                        x += sx;
-                    }
-                    if e2 < dx {
-                        err += dx;
-                        y += sy;
-                    }
-                }
-            }
-        }
-    }
-
-    fn render_arrow(&self, start: (f64, f64), end: (f64, f64), style: &ShapeStyle, theme: &Theme, buf: &mut Buffer) {
-        // Simple line from start to end
-        let start_x = ((start.0 - self.viewport.x) * self.viewport.zoom) as i16;
-        let start_y = ((start.1 - self.viewport.y) * self.viewport.zoom) as i16;
-        let end_x = ((end.0 - self.viewport.x) * self.viewport.zoom) as i16;
-        let end_y = ((end.1 - self.viewport.y) * self.viewport.zoom) as i16;
-        let stroke_color = style.stroke_color(theme).unwrap_or(theme.default_stroke);
-
-        // Bresenham's line algorithm (simplified)
-        let dx = (end_x - start_x).abs();
-        let dy = (end_y - start_y).abs();
-        let sx = if start_x < end_x { 1 } else { -1 };
-        let sy = if start_y < end_y { 1 } else { -1 };
-        let mut err = dx - dy;
-
-        let mut x = start_x;
-        let mut y = start_y;
-
-        while x >= 0 && x < buf.area.width as i16 && y >= 0 && y < buf.area.height as i16 {
-            buf.cell_mut((x as u16, y as u16)).unwrap().set_char('█').set_style(Style::default().fg(stroke_color));
-
-            if x == end_x && y == end_y { break; }
-
-            let e2 = 2 * err;
-            if e2 > -dy {
-                err -= dy;
-                x += sx;
-            }
-            if e2 < dx {
-                err += dx;
-                y += sy;
-            }
-        }
-    }
-}

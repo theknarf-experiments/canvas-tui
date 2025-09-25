@@ -89,13 +89,13 @@ impl Buffer {
         match self {
             Buffer::Document { document, viewport, .. } => {
                 if let Some(doc) = document {
-                    let canvas = crate::canvas::CanvasWidget {
-                        document: doc.clone(),
-                        viewport: viewport.clone(),
+                    let canvas_widget = crate::canvas::CanvasWidget {
+                        document: doc,
+                        viewport: viewport,
                         image_backend,
                         theme,
                     };
-                    canvas.render(area, buf);
+                    canvas_widget.render(area, buf);
                 } else {
                     // Render empty document message
                     use ratatui::widgets::{Block, Borders, Paragraph};
