@@ -268,6 +268,9 @@ pub struct App {
     pub theme: Theme,
     pub keymap: KeyMap,
     pub commands: CommandRegistry,
+    // Tab completion state
+    pub completion_candidates: Vec<String>,
+    pub completion_index: Option<usize>,
 }
 
 impl App {
@@ -284,6 +287,8 @@ impl App {
             theme: Theme::default(),
             keymap: KeyMap::new(),
             commands: create_command_registry(),
+            completion_candidates: Vec::new(),
+            completion_index: None,
         }
     }
 
@@ -583,6 +588,9 @@ impl App {
                 let should_exit = self.execute_command(&current_cmd);
                 self.mode = Mode::Normal;
                 self.history_index = None;
+                // Reset completion state
+                self.completion_candidates.clear();
+                self.completion_index = None;
                 should_exit
             }
             KeyCode::Backspace => {
@@ -595,12 +603,22 @@ impl App {
                     self.mode = Mode::Command(new_cmd);
                     self.history_index = None; // Reset history navigation when editing
                 }
+                // Reset completion state when editing
+                self.completion_candidates.clear();
+                self.completion_index = None;
                 false
             }
             KeyCode::Esc => {
                 self.mode = Mode::Normal;
                 self.status_message = "h/j/k/l pan, +/- zoom, v visual, i insert, : command, q quit".to_string();
                 self.history_index = None;
+                // Reset completion state
+                self.completion_candidates.clear();
+                self.completion_index = None;
+                false
+            }
+            KeyCode::Tab => {
+                self.handle_tab_completion(&current_cmd);
                 false
             }
             KeyCode::Up => {
@@ -615,6 +633,9 @@ impl App {
                     self.history_index = Some(new_index);
                     let cmd = self.command_history[new_index].clone();
                     self.mode = Mode::Command(cmd);
+                    // Reset completion state when navigating history
+                    self.completion_candidates.clear();
+                    self.completion_index = None;
                     false
                 }
             }
@@ -631,12 +652,18 @@ impl App {
                         self.mode = Mode::Command(String::new());
                     }
                 }
+                // Reset completion state when navigating history
+                self.completion_candidates.clear();
+                self.completion_index = None;
                 false
             }
             KeyCode::Char(c) => {
                 let new_cmd = format!("{}{}", current_cmd, c);
                 self.mode = Mode::Command(new_cmd);
                 self.history_index = None; // Reset history navigation when typing
+                // Reset completion state when typing
+                self.completion_candidates.clear();
+                self.completion_index = None;
                 false
             }
             _ => false
@@ -741,6 +768,102 @@ impl App {
         }
     }
 
+    fn handle_tab_completion(&mut self, current_cmd: &str) {
+        // Parse the current command to determine what to complete
+        let parts: Vec<&str> = current_cmd.split_whitespace().collect();
+
+        if current_cmd.ends_with(' ') || parts.len() > 1 {
+            // We're completing arguments for a command
+            if parts.is_empty() {
+                // This shouldn't happen if it ends with space, but just in case
+                self.completion_candidates.clear();
+                return;
+            }
+
+            let command_name = parts[0].strip_prefix(':').unwrap_or(parts[0]);
+            match command_name {
+                "e" | "edit" => {
+                    // File completion
+                    self.completion_candidates = self.get_file_completion_candidates();
+                }
+                "colorscheme" => {
+                    // Theme completion
+                    self.completion_candidates = Theme::available_themes()
+                        .iter()
+                        .map(|s| s.to_string())
+                        .collect();
+                }
+                _ => {
+                    // For other commands, no completion
+                    self.completion_candidates.clear();
+                    return;
+                }
+            }
+        } else {
+            // We're completing a command name (could be partial)
+            let partial = parts.get(0).copied().unwrap_or("").strip_prefix(':').unwrap_or("");
+            let all_commands: Vec<String> = self.commands.keys().map(|s| s.to_string()).collect();
+            self.completion_candidates = all_commands.into_iter()
+                .filter(|cmd| cmd.starts_with(partial))
+                .collect();
+        }
+
+        if self.completion_candidates.is_empty() {
+            return;
+        }
+
+        // Sort candidates for consistent behavior
+        self.completion_candidates.sort();
+
+        // Cycle through candidates
+        let current_index = self.completion_index.unwrap_or(0);
+        let completed_index = if self.completion_index.is_none() {
+            0
+        } else {
+            (current_index + 1) % self.completion_candidates.len()
+        };
+        self.completion_index = Some(completed_index);
+
+        let completed = &self.completion_candidates[completed_index];
+
+        // Build the new command
+        let parts: Vec<&str> = current_cmd.split_whitespace().collect();
+
+        let new_cmd = if current_cmd.ends_with(' ') {
+            // Command ends with space, so we're completing arguments - append the completion
+            format!("{}{}", current_cmd, completed)
+        } else if parts.is_empty() {
+            // Completing command name from empty command
+            completed.clone()
+        } else {
+            // Completing command name or last argument - replace the last part
+            let mut new_parts: Vec<String> = parts.iter().take(parts.len() - 1)
+                .map(|s| s.to_string())
+                .collect();
+            new_parts.push(completed.clone());
+            new_parts.join(" ")
+        };
+
+        self.mode = Mode::Command(new_cmd);
+    }
+
+    fn get_file_completion_candidates(&self) -> Vec<String> {
+        use std::fs;
+
+        let current_dir = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let mut candidates = Vec::new();
+
+        if let Ok(entries) = fs::read_dir(&current_dir) {
+            for entry in entries.flatten() {
+                if let Ok(file_name) = entry.file_name().into_string() {
+                    candidates.push(file_name);
+                }
+            }
+        }
+
+        candidates
+    }
+
     fn parse_key_sequence(&self, s: &str) -> Option<KeySequence> {
         // Simple parser for key sequences like "C-a", "S-x", "<Space>", etc.
         if s.starts_with("C-") && s.len() == 3 {
@@ -770,8 +893,11 @@ impl App {
     fn ui(&mut self, f: &mut Frame) {
         let size = f.area();
 
+        // Determine if we need to show completion
+        let show_completion = !self.completion_candidates.is_empty() && matches!(self.mode, Mode::Command(_));
+
         // Update viewport sizes for all buffers that have viewports
-        let bottom_height = 2; // Info line + command line
+        let bottom_height = if show_completion { 3 } else { 2 }; // Info line + completion line (if shown) + command line
         for buffer in &mut self.buffers {
             if let Some(viewport) = buffer.viewport_mut() {
                 viewport.width = size.width;
@@ -779,11 +905,16 @@ impl App {
             }
         }
 
-        let constraints = vec![
+        let mut constraints = vec![
             Constraint::Min(1),      // Canvas
             Constraint::Length(1),   // Info line
-            Constraint::Length(1),   // Command line
         ];
+
+        if show_completion {
+            constraints.push(Constraint::Length(1)); // Completion line
+        }
+
+        constraints.push(Constraint::Length(1)); // Command line
 
         let chunks = Layout::default()
             .direction(Direction::Vertical)
@@ -824,6 +955,37 @@ impl App {
             .style(Style::default().bg(self.theme.ui_bg).fg(self.theme.ui_fg));
         f.render_widget(info, chunks[1]);
 
+        let mut chunk_index = 2;
+
+        // Completion line (shown when there are completion candidates)
+        if show_completion {
+            let completion_text = if let Some(index) = self.completion_index {
+                // Show all candidates with current one highlighted
+                let mut spans = Vec::new();
+                for (i, candidate) in self.completion_candidates.iter().enumerate() {
+                    if i > 0 {
+                        spans.push(Span::styled(" ", Style::default().fg(self.theme.ui_fg)));
+                    }
+                    if i == index {
+                        spans.push(Span::styled(candidate, Style::default().fg(Color::Black).bg(Color::White)));
+                    } else {
+                        spans.push(Span::styled(candidate, Style::default().fg(self.theme.ui_fg)));
+                    }
+                }
+                spans
+            } else {
+                // No current selection, just show all candidates
+                let joined = self.completion_candidates.join(" ");
+                vec![Span::styled(joined, Style::default().fg(self.theme.ui_fg))]
+            };
+
+            let completion_line = Line::from(completion_text);
+            let completion = Paragraph::new(Text::from(completion_line))
+                .style(Style::default().bg(self.theme.ui_bg).fg(self.theme.ui_fg));
+            f.render_widget(completion, chunks[chunk_index]);
+            chunk_index += 1;
+        }
+
         // Command line (always visible at bottom)
         let command_text = match &self.mode {
             Mode::Command(cmd) => format!(":{}", cmd),
@@ -834,6 +996,6 @@ impl App {
         };
         let command_line = Paragraph::new(command_text)
             .style(Style::default().fg(self.theme.ui_fg).bg(self.theme.canvas_bg));
-        f.render_widget(command_line, chunks[2]);
+        f.render_widget(command_line, chunks[chunk_index]);
     }
 }
