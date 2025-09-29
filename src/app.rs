@@ -368,15 +368,7 @@ impl App {
         Ok(())
     }
 
-    /// Update the image protocol for a buffer when viewport changes
-    pub fn update_image_protocol(&mut self, buffer_index: usize) {
-        if let Some(Buffer::Image { image_data, .. }) = self.buffers.get(buffer_index) {
-            // For now, just recreate the protocol
-            // The zoom effect will be handled by adjusting the render area
-            let protocol = self.picker.new_resize_protocol(image_data.clone());
-            self.image_protocols.insert(buffer_index, protocol);
-        }
-    }
+
 
     pub fn center_viewport_on_content(&mut self) {
         if let Some(buffer) = self.buffers.get_mut(self.current_buffer_index) {
@@ -420,13 +412,10 @@ impl App {
                     // Use the fit zoom, but don't zoom in more than 1:1 for images
                     let zoom = fit_zoom.min(1.0);
 
-                    // Center the image
-                    viewport.x = 0.0;
-                    viewport.y = 0.0;
-                    viewport.zoom = zoom;
-
-                    // Update the protocol with the new zoom
-                    self.update_image_protocol(self.current_buffer_index);
+                     // Center the image
+                     viewport.x = 0.0;
+                     viewport.y = 0.0;
+                     viewport.zoom = zoom;
                 }
                 _ => {}
             }
@@ -501,25 +490,21 @@ impl App {
             Command::ZoomIn => {
                 if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
                     viewport.zoom *= 1.2;
-                    self.update_image_protocol(self.current_buffer_index);
                 }
             }
             Command::ZoomInFine => {
                 if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
                     viewport.zoom *= 1.1;
-                    self.update_image_protocol(self.current_buffer_index);
                 }
             }
             Command::ZoomOut => {
                 if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
                     viewport.zoom /= 1.2;
-                    self.update_image_protocol(self.current_buffer_index);
                 }
             }
             Command::ZoomOutFine => {
                 if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
                     viewport.zoom /= 1.1;
-                    self.update_image_protocol(self.current_buffer_index);
                 }
             }
             Command::CenterViewport => {
@@ -989,32 +974,37 @@ impl App {
         // Canvas area - render current buffer
         let mut canvas_area = chunks[0];
         if self.current_buffer_index < self.buffers.len() {
-            if let Some(protocol) = self.image_protocols.get_mut(&self.current_buffer_index) {
-                // For image buffers, adjust the area based on zoom and pan
-                if let Some(Buffer::Image { viewport, .. }) = self.buffers.get(self.current_buffer_index) {
-                    // Adjust area size based on zoom
-                    // zoom > 1: larger area (show more detail)
-                    // zoom < 1: smaller area (show overview)
-                    let zoom_factor = viewport.zoom;
-                    let base_width = canvas_area.width as f64;
-                    let base_height = canvas_area.height as f64;
+            if let Some(Buffer::Image { image_data, viewport, .. }) = self.buffers.get(self.current_buffer_index) {
+                // For image buffers, handle zoom and pan properly
+                // Resize image based on zoom level
+                let resized_image = if (viewport.zoom - 1.0).abs() > 0.01 {  // Avoid floating point precision issues
+                    let scale = viewport.zoom;
+                    let new_width = ((image_data.width() as f64 * scale).max(1.0) as u32).min(10000);  // Reasonable max to prevent memory issues
+                    let new_height = ((image_data.height() as f64 * scale).max(1.0) as u32).min(10000);
+                    let resized = image::imageops::resize(image_data, new_width, new_height, image::imageops::FilterType::Lanczos3);
+                    image::DynamicImage::from(resized)
+                } else {
+                    image_data.clone()
+                };
 
-                    let new_width = (base_width * zoom_factor) as u16;
-                    let new_height = (base_height * zoom_factor) as u16;
+                // Create protocol with resized image
+                let protocol = self.picker.new_resize_protocol(resized_image);
+                self.image_protocols.insert(self.current_buffer_index, protocol);
 
-                    // Apply pan offset (scale pan by zoom factor for consistent movement)
-                    let pan_x = (viewport.x * zoom_factor) as i16;
-                    let pan_y = (viewport.y * zoom_factor) as i16;
+                // Apply pan offset without clamping to allow clipping
+                let pan_x = viewport.x as i16;
+                let pan_y = viewport.y as i16;
 
-                    let new_x = (canvas_area.x as i16 + pan_x).max(0) as u16;
-                    let new_y = (canvas_area.y as i16 + pan_y).max(0) as u16;
+                let new_x = canvas_area.x as i16 + pan_x;
+                let new_y = canvas_area.y as i16 + pan_y;
 
-                    canvas_area = ratatui::layout::Rect::new(new_x, new_y, new_width, new_height);
-                }
+                canvas_area = ratatui::layout::Rect::new(new_x as u16, new_y as u16, canvas_area.width, canvas_area.height);
 
                 // Use stateful rendering for images
                 let image = ratatui_image::StatefulImage::default();
-                f.render_stateful_widget(image, canvas_area, protocol);
+                if let Some(protocol) = self.image_protocols.get_mut(&self.current_buffer_index) {
+                    f.render_stateful_widget(image, canvas_area, protocol);
+                }
             } else if let Some(buffer) = self.buffers.get(self.current_buffer_index) {
                 // Use regular rendering for other buffer types
                 buffer.render(canvas_area, f.buffer_mut(), &self.theme, &self.commands, &self.keymap);
