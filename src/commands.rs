@@ -16,9 +16,15 @@ pub type CommandExecutor = Box<dyn FnOnce(&mut App, &[&str]) -> bool>;
 // Concrete command implementations
 pub struct QuitCommand;
 impl AppCommand for QuitCommand {
-    fn name(&self) -> &'static str { "q" }
-    fn aliases(&self) -> Vec<&'static str> { vec!["quit"] }
-    fn help_text(&self) -> &'static str { "Exit the application" }
+    fn name(&self) -> &'static str {
+        "q"
+    }
+    fn aliases(&self) -> Vec<&'static str> {
+        vec!["quit"]
+    }
+    fn help_text(&self) -> &'static str {
+        "Exit the application"
+    }
     fn execute(&self, _args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         Box::new(|_app| true)
     }
@@ -26,9 +32,15 @@ impl AppCommand for QuitCommand {
 
 pub struct HelpCommand;
 impl AppCommand for HelpCommand {
-    fn name(&self) -> &'static str { "h" }
-    fn aliases(&self) -> Vec<&'static str> { vec!["help"] }
-    fn help_text(&self) -> &'static str { "Show this help" }
+    fn name(&self) -> &'static str {
+        "h"
+    }
+    fn aliases(&self) -> Vec<&'static str> {
+        vec!["help"]
+    }
+    fn help_text(&self) -> &'static str {
+        "Show this help"
+    }
     fn execute(&self, _args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         Box::new(|app| {
             // Create help content
@@ -50,14 +62,20 @@ impl AppCommand for HelpCommand {
                 } else {
                     format!(" [{}]", cmd.aliases().join(", "))
                 };
-                help_content.push_str(&format!("  :{}{} - {}\n", name, aliases_str, cmd.help_text()));
+                help_content.push_str(&format!(
+                    "  :{}{} - {}\n",
+                    name,
+                    aliases_str,
+                    cmd.help_text()
+                ));
             }
             help_content.push_str("\n");
 
             // Add static help sections
             help_content.push_str("Navigation:\n");
             help_content.push_str("  h/j/k/l or arrow keys  - Pan viewport (left/down/up/right)\n");
-            help_content.push_str("  +/-                    - Zoom in/out (Shift for fine control)\n");
+            help_content
+                .push_str("  +/-                    - Zoom in/out (Shift for fine control)\n");
             help_content.push_str("  c                      - Center viewport on content\n");
             help_content.push_str("  gg                     - Jump to top\n");
             help_content.push_str("  G                      - Jump to bottom\n");
@@ -85,11 +103,15 @@ impl AppCommand for HelpCommand {
             help_content.push_str("  Backspace              - Delete character\n");
             help_content.push_str("  ↑/↓                    - Navigate command history\n\n");
 
-            help_content.push_str("To return to your document, use :bn to go to the next buffer.\n");
+            help_content
+                .push_str("To return to your document, use :bn to go to the next buffer.\n");
 
             // Create a new buffer with the help content
             let help_document = crate::canvas::CanvasDocument::Text(help_content);
-            let help_buffer = crate::buffer::Buffer::new_document(Some(help_document), Some(std::path::PathBuf::from("[Help]")));
+            let help_buffer = crate::buffer::Buffer::new_document(
+                Some(help_document),
+                Some(std::path::PathBuf::from("[Help]")),
+            );
 
             // Add it to the buffers list
             app.buffers.push(help_buffer);
@@ -98,7 +120,8 @@ impl AppCommand for HelpCommand {
             // Center the viewport on the help content
             app.center_viewport_on_content();
 
-            app.status_message = "Help opened in new buffer. Use :bn to return to your document.".to_string();
+            app.status_message =
+                "Help opened in new buffer. Use :bn to return to your document.".to_string();
             false
         })
     }
@@ -106,9 +129,15 @@ impl AppCommand for HelpCommand {
 
 pub struct CenterCommand;
 impl AppCommand for CenterCommand {
-    fn name(&self) -> &'static str { "c" }
-    fn aliases(&self) -> Vec<&'static str> { vec!["center"] }
-    fn help_text(&self) -> &'static str { "Center viewport on content" }
+    fn name(&self) -> &'static str {
+        "c"
+    }
+    fn aliases(&self) -> Vec<&'static str> {
+        vec!["center"]
+    }
+    fn help_text(&self) -> &'static str {
+        "Center viewport on content"
+    }
     fn execute(&self, _args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         Box::new(|app| {
             app.center_viewport_on_content();
@@ -120,9 +149,15 @@ impl AppCommand for CenterCommand {
 
 pub struct EditCommand;
 impl AppCommand for EditCommand {
-    fn name(&self) -> &'static str { "e" }
-    fn aliases(&self) -> Vec<&'static str> { vec!["edit"] }
-    fn help_text(&self) -> &'static str { "Load a file (OCIF or Tldraw JSON)" }
+    fn name(&self) -> &'static str {
+        "e"
+    }
+    fn aliases(&self) -> Vec<&'static str> {
+        vec!["edit"]
+    }
+    fn help_text(&self) -> &'static str {
+        "Load a file (OCIF or Tldraw JSON)"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -145,17 +180,33 @@ impl AppCommand for EditCommand {
                             if json.get("nodes").is_some() {
                                 // OCIF
                                 match app.load_ocif_file(path) {
-                                    Ok(_) => app.status_message = format!("Loaded OCIF file '{}'", filename),
-                                    Err(e) => app.status_message = format!("Error loading OCIF file: {}", e),
+                                    Ok(_) => {
+                                        app.status_message =
+                                            format!("Loaded OCIF file '{}'", filename)
+                                    }
+                                    Err(e) => {
+                                        app.status_message =
+                                            format!("Error loading OCIF file: {}", e)
+                                    }
                                 }
-                            } else if json.get("records").is_some() || json.get("store").is_some() || json.get("document").is_some() {
+                            } else if json.get("records").is_some()
+                                || json.get("store").is_some()
+                                || json.get("document").is_some()
+                            {
                                 // Tldraw
                                 match app.load_tldraw_file(path) {
-                                    Ok(_) => app.status_message = format!("Loaded Tldraw file '{}'", filename),
-                                    Err(e) => app.status_message = format!("Error loading Tldraw file: {}", e),
+                                    Ok(_) => {
+                                        app.status_message =
+                                            format!("Loaded Tldraw file '{}'", filename)
+                                    }
+                                    Err(e) => {
+                                        app.status_message =
+                                            format!("Error loading Tldraw file: {}", e)
+                                    }
                                 }
                             } else {
-                                app.status_message = format!("Unknown JSON format in '{}'", filename);
+                                app.status_message =
+                                    format!("Unknown JSON format in '{}'", filename);
                             }
                         }
                         Err(_) => {
@@ -174,8 +225,12 @@ impl AppCommand for EditCommand {
 
 pub struct ColorschemeCommand;
 impl AppCommand for ColorschemeCommand {
-    fn name(&self) -> &'static str { "colorscheme" }
-    fn help_text(&self) -> &'static str { "Switch color theme (dark, light) or list themes" }
+    fn name(&self) -> &'static str {
+        "colorscheme"
+    }
+    fn help_text(&self) -> &'static str {
+        "Switch color theme (dark, light) or list themes"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -194,9 +249,15 @@ impl AppCommand for ColorschemeCommand {
 
 pub struct WriteCommand;
 impl AppCommand for WriteCommand {
-    fn name(&self) -> &'static str { "w" }
-    fn aliases(&self) -> Vec<&'static str> { vec!["write"] }
-    fn help_text(&self) -> &'static str { "Save current document (not implemented)" }
+    fn name(&self) -> &'static str {
+        "w"
+    }
+    fn aliases(&self) -> Vec<&'static str> {
+        vec!["write"]
+    }
+    fn help_text(&self) -> &'static str {
+        "Save current document (not implemented)"
+    }
     fn execute(&self, _args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         Box::new(|app| {
             app.status_message = "Save not implemented yet".to_string();
@@ -207,9 +268,15 @@ impl AppCommand for WriteCommand {
 
 pub struct BufferNextCommand;
 impl AppCommand for BufferNextCommand {
-    fn name(&self) -> &'static str { "bn" }
-    fn aliases(&self) -> Vec<&'static str> { vec!["bnext"] }
-    fn help_text(&self) -> &'static str { "Go to next buffer" }
+    fn name(&self) -> &'static str {
+        "bn"
+    }
+    fn aliases(&self) -> Vec<&'static str> {
+        vec!["bnext"]
+    }
+    fn help_text(&self) -> &'static str {
+        "Go to next buffer"
+    }
     fn execute(&self, _args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         Box::new(|app| {
             if app.buffers.len() > 1 {
@@ -226,9 +293,15 @@ impl AppCommand for BufferNextCommand {
 
 pub struct BufferPrevCommand;
 impl AppCommand for BufferPrevCommand {
-    fn name(&self) -> &'static str { "bp" }
-    fn aliases(&self) -> Vec<&'static str> { vec!["bprev", "bprevious"] }
-    fn help_text(&self) -> &'static str { "Go to previous buffer" }
+    fn name(&self) -> &'static str {
+        "bp"
+    }
+    fn aliases(&self) -> Vec<&'static str> {
+        vec!["bprev", "bprevious"]
+    }
+    fn help_text(&self) -> &'static str {
+        "Go to previous buffer"
+    }
     fn execute(&self, _args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         Box::new(|app| {
             if app.buffers.len() > 1 {
@@ -249,9 +322,15 @@ impl AppCommand for BufferPrevCommand {
 
 pub struct BufferDeleteCommand;
 impl AppCommand for BufferDeleteCommand {
-    fn name(&self) -> &'static str { "bd" }
-    fn aliases(&self) -> Vec<&'static str> { vec!["bdelete"] }
-    fn help_text(&self) -> &'static str { "Delete current buffer" }
+    fn name(&self) -> &'static str {
+        "bd"
+    }
+    fn aliases(&self) -> Vec<&'static str> {
+        vec!["bdelete"]
+    }
+    fn help_text(&self) -> &'static str {
+        "Delete current buffer"
+    }
     fn execute(&self, _args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         Box::new(|app| {
             if app.current_buffer_index >= app.buffers.len() {
@@ -284,8 +363,12 @@ impl AppCommand for BufferDeleteCommand {
 
 pub struct MapCommand;
 impl AppCommand for MapCommand {
-    fn name(&self) -> &'static str { "map" }
-    fn help_text(&self) -> &'static str { "List all key mappings or map key to command" }
+    fn name(&self) -> &'static str {
+        "map"
+    }
+    fn help_text(&self) -> &'static str {
+        "List all key mappings or map key to command"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -302,8 +385,12 @@ impl AppCommand for MapCommand {
 
 pub struct NmapCommand;
 impl AppCommand for NmapCommand {
-    fn name(&self) -> &'static str { "nmap" }
-    fn help_text(&self) -> &'static str { "Map key in normal mode" }
+    fn name(&self) -> &'static str {
+        "nmap"
+    }
+    fn help_text(&self) -> &'static str {
+        "Map key in normal mode"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -318,8 +405,12 @@ impl AppCommand for NmapCommand {
 
 pub struct VmapCommand;
 impl AppCommand for VmapCommand {
-    fn name(&self) -> &'static str { "vmap" }
-    fn help_text(&self) -> &'static str { "Map key in visual mode" }
+    fn name(&self) -> &'static str {
+        "vmap"
+    }
+    fn help_text(&self) -> &'static str {
+        "Map key in visual mode"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -334,8 +425,12 @@ impl AppCommand for VmapCommand {
 
 pub struct ImapCommand;
 impl AppCommand for ImapCommand {
-    fn name(&self) -> &'static str { "imap" }
-    fn help_text(&self) -> &'static str { "Map key in insert mode" }
+    fn name(&self) -> &'static str {
+        "imap"
+    }
+    fn help_text(&self) -> &'static str {
+        "Map key in insert mode"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -350,8 +445,12 @@ impl AppCommand for ImapCommand {
 
 pub struct CmapCommand;
 impl AppCommand for CmapCommand {
-    fn name(&self) -> &'static str { "cmap" }
-    fn help_text(&self) -> &'static str { "Map key in command mode" }
+    fn name(&self) -> &'static str {
+        "cmap"
+    }
+    fn help_text(&self) -> &'static str {
+        "Map key in command mode"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -366,8 +465,12 @@ impl AppCommand for CmapCommand {
 
 pub struct UnmapCommand;
 impl AppCommand for UnmapCommand {
-    fn name(&self) -> &'static str { "unmap" }
-    fn help_text(&self) -> &'static str { "Unmap key in current mode" }
+    fn name(&self) -> &'static str {
+        "unmap"
+    }
+    fn help_text(&self) -> &'static str {
+        "Unmap key in current mode"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -380,8 +483,12 @@ impl AppCommand for UnmapCommand {
 
 pub struct NunmapCommand;
 impl AppCommand for NunmapCommand {
-    fn name(&self) -> &'static str { "nunmap" }
-    fn help_text(&self) -> &'static str { "Unmap key in normal mode" }
+    fn name(&self) -> &'static str {
+        "nunmap"
+    }
+    fn help_text(&self) -> &'static str {
+        "Unmap key in normal mode"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -394,8 +501,12 @@ impl AppCommand for NunmapCommand {
 
 pub struct VunmapCommand;
 impl AppCommand for VunmapCommand {
-    fn name(&self) -> &'static str { "vunmap" }
-    fn help_text(&self) -> &'static str { "Unmap key in visual mode" }
+    fn name(&self) -> &'static str {
+        "vunmap"
+    }
+    fn help_text(&self) -> &'static str {
+        "Unmap key in visual mode"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -408,8 +519,12 @@ impl AppCommand for VunmapCommand {
 
 pub struct IunmapCommand;
 impl AppCommand for IunmapCommand {
-    fn name(&self) -> &'static str { "iunmap" }
-    fn help_text(&self) -> &'static str { "Unmap key in insert mode" }
+    fn name(&self) -> &'static str {
+        "iunmap"
+    }
+    fn help_text(&self) -> &'static str {
+        "Unmap key in insert mode"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -422,8 +537,12 @@ impl AppCommand for IunmapCommand {
 
 pub struct CunmapCommand;
 impl AppCommand for CunmapCommand {
-    fn name(&self) -> &'static str { "cunmap" }
-    fn help_text(&self) -> &'static str { "Unmap key in command mode" }
+    fn name(&self) -> &'static str {
+        "cunmap"
+    }
+    fn help_text(&self) -> &'static str {
+        "Unmap key in command mode"
+    }
     fn execute(&self, args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         let args_vec: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         Box::new(move |app| {
@@ -436,9 +555,15 @@ impl AppCommand for CunmapCommand {
 
 pub struct FuzzyFindCommand;
 impl AppCommand for FuzzyFindCommand {
-    fn name(&self) -> &'static str { "fuzzy" }
-    fn aliases(&self) -> Vec<&'static str> { vec!["fz"] }
-    fn help_text(&self) -> &'static str { "Open fuzzy file finder" }
+    fn name(&self) -> &'static str {
+        "fuzzy"
+    }
+    fn aliases(&self) -> Vec<&'static str> {
+        vec!["fz"]
+    }
+    fn help_text(&self) -> &'static str {
+        "Open fuzzy file finder"
+    }
     fn execute(&self, _args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
         Box::new(|app| {
             app.enter_fuzzy_finder();

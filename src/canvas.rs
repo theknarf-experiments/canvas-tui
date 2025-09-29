@@ -1,15 +1,14 @@
-
 use crate::ocif::{Node, OcifDocument, Resource};
 use crate::theme::Theme;
 use crate::tldraw::TldrawSnapshot;
 
 use ratatui::style::Color;
-use ratatui::widgets::canvas::{Canvas, Circle, Line, Rectangle, Context};
 use ratatui::widgets::Widget;
+use ratatui::widgets::canvas::{Canvas, Circle, Context, Line, Rectangle};
 use std::collections::HashMap;
 
-use rusttype;
 use lazy_static::lazy_static;
+use rusttype;
 
 /// Flip the Y coordinates of a line to correct upside down characters
 fn flip_line_y(line: Line, bottom: f64, height: f64) -> Line {
@@ -49,8 +48,6 @@ lazy_static! {
     };
 }
 
-
-
 /// Simple outline builder for rusttype
 struct SimpleOutlineBuilder {
     commands: Vec<OutlineCommand>,
@@ -79,7 +76,8 @@ impl rusttype::OutlineBuilder for SimpleOutlineBuilder {
     }
 
     fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        self.commands.push(OutlineCommand::CubicTo(x1, y1, x2, y2, x, y));
+        self.commands
+            .push(OutlineCommand::CubicTo(x1, y1, x2, y2, x, y));
     }
 
     fn close(&mut self) {
@@ -88,12 +86,23 @@ impl rusttype::OutlineBuilder for SimpleOutlineBuilder {
 }
 
 /// Draw a character using font outlines
-fn draw_character_vector(ctx: &mut Context, x: f64, y: f64, width: f64, height: f64, ch: char, color: Color, rotation: f64) {
+fn draw_character_vector(
+    ctx: &mut Context,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    ch: char,
+    color: Color,
+    rotation: f64,
+) {
     // Use rusttype to get glyph outline - scale based on consistent font size
     let scale = rusttype::Scale::uniform(height as f32);
     let glyph = FONT.glyph(ch).scaled(scale);
 
-    let mut builder = SimpleOutlineBuilder { commands: Vec::new() };
+    let mut builder = SimpleOutlineBuilder {
+        commands: Vec::new(),
+    };
     if glyph.build_outline(&mut builder) {
         let mut current_x = 0.0;
         let mut current_y = 0.0;
@@ -252,7 +261,12 @@ impl<'a> CanvasWidget<'a> {
         }
     }
 
-    fn render_text_document(&self, text: &str, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
+    fn render_text_document(
+        &self,
+        text: &str,
+        area: ratatui::layout::Rect,
+        buf: &mut ratatui::buffer::Buffer,
+    ) {
         let lines: Vec<&str> = text.split('\n').collect();
         for (i, line) in lines.iter().enumerate() {
             let y = area.top() + i as u16;
@@ -264,18 +278,19 @@ impl<'a> CanvasWidget<'a> {
                 if x >= area.right() {
                     break;
                 }
-                buf.cell_mut((x, y)).unwrap()
+                buf.cell_mut((x, y))
+                    .unwrap()
                     .set_char(ch)
                     .set_fg(self.theme.ui_fg);
             }
         }
     }
 
-
-
-
-
-    fn draw_shape_static(ctx: &mut ratatui::widgets::canvas::Context, shape: &CanvasShape, theme: &Theme) {
+    fn draw_shape_static(
+        ctx: &mut ratatui::widgets::canvas::Context,
+        shape: &CanvasShape,
+        theme: &Theme,
+    ) {
         let x = shape.x;
         let y = -shape.y; // Flip Y coordinate to match screen coordinates (Y increases down)
         let width = shape.width;
@@ -289,7 +304,10 @@ impl<'a> CanvasWidget<'a> {
                     y,
                     width,
                     height,
-                    color: shape.style.stroke_color(theme).unwrap_or(theme.default_stroke),
+                    color: shape
+                        .style
+                        .stroke_color(theme)
+                        .unwrap_or(theme.default_stroke),
                 };
                 ctx.draw(&rect);
             }
@@ -302,11 +320,19 @@ impl<'a> CanvasWidget<'a> {
                     x: center_x,
                     y: center_y,
                     radius,
-                    color: shape.style.stroke_color(theme).unwrap_or(theme.default_stroke),
+                    color: shape
+                        .style
+                        .stroke_color(theme)
+                        .unwrap_or(theme.default_stroke),
                 };
                 ctx.draw(&circle);
             }
-            ShapeType::Text { content, size, rotation, color } => {
+            ShapeType::Text {
+                content,
+                size,
+                rotation,
+                color,
+            } => {
                 // Get text color
                 let text_color = if let Some(color_name) = color {
                     parse_color(color_name, theme).unwrap_or(theme.ui_fg)
@@ -330,7 +356,8 @@ impl<'a> CanvasWidget<'a> {
 
                 // Get font vertical metrics for proper baseline alignment
                 let v_metrics = FONT.v_metrics(scale);
-                let line_height = (v_metrics.ascent - v_metrics.descent + v_metrics.line_gap) as f64;
+                let line_height =
+                    (v_metrics.ascent - v_metrics.descent + v_metrics.line_gap) as f64;
 
                 for (line_idx, line) in lines.iter().enumerate() {
                     let mut cursor_x = 0.0;
@@ -362,9 +389,18 @@ impl<'a> CanvasWidget<'a> {
                         // Draw character if not space
                         if ch != ' ' {
                             // Use consistent dimensions for all characters - bounds are just for reference
-                            let glyph_width = *size;  // Use font size as width reference
+                            let glyph_width = *size; // Use font size as width reference
                             let glyph_height = *size; // Use font size as height reference
-                            draw_character_vector(ctx, final_x, final_y, glyph_width, glyph_height, ch, text_color, *rotation_rad);
+                            draw_character_vector(
+                                ctx,
+                                final_x,
+                                final_y,
+                                glyph_width,
+                                glyph_height,
+                                ch,
+                                text_color,
+                                *rotation_rad,
+                            );
                         }
 
                         // Advance cursor by glyph width (plus kerning if available)
@@ -397,7 +433,10 @@ impl<'a> CanvasWidget<'a> {
                     y1: -start.1, // Flip Y
                     x2: end.0,
                     y2: -end.1, // Flip Y
-                    color: shape.style.stroke_color(theme).unwrap_or(theme.default_stroke),
+                    color: shape
+                        .style
+                        .stroke_color(theme)
+                        .unwrap_or(theme.default_stroke),
                 };
                 ctx.draw(&line);
             }
@@ -413,7 +452,10 @@ impl<'a> CanvasWidget<'a> {
                                 y1: y - p1.1, // Flip relative Y coordinate
                                 x2: x + p2.0,
                                 y2: y - p2.1, // Flip relative Y coordinate
-                                color: shape.style.stroke_color(theme).unwrap_or(theme.default_stroke),
+                                color: shape
+                                    .style
+                                    .stroke_color(theme)
+                                    .unwrap_or(theme.default_stroke),
                             };
                             ctx.draw(&line);
                         }
@@ -461,12 +503,15 @@ impl CanvasDocument {
 
     pub fn get_shapes(&self) -> Vec<CanvasShape> {
         match self {
-            CanvasDocument::Ocif(doc) => doc.nodes.as_ref()
+            CanvasDocument::Ocif(doc) => doc
+                .nodes
+                .as_ref()
                 .unwrap_or(&vec![])
                 .iter()
                 .map(|node| CanvasShape::from_ocif_node(node))
                 .collect(),
-            CanvasDocument::Tldraw(snapshot) => snapshot.shapes()
+            CanvasDocument::Tldraw(snapshot) => snapshot
+                .shapes()
                 .iter()
                 .filter_map(|record| CanvasShape::from_tldraw_record(record))
                 .collect(),
@@ -476,7 +521,7 @@ impl CanvasDocument {
                     id: "help-text".to_string(),
                     x: 10.0,
                     y: 10.0,
-                    width: 800.0, // Wide enough for text
+                    width: 800.0,  // Wide enough for text
                     height: 600.0, // Tall enough for text
                     shape_type: ShapeType::Text {
                         content: text.clone(),
@@ -507,8 +552,8 @@ impl CanvasDocument {
                 resources
             }
             CanvasDocument::Tldraw(_) => HashMap::new(), // Tldraw resources are embedded in records
-            CanvasDocument::Text(_) => HashMap::new(), // Text documents have no resources
-            CanvasDocument::Image(_) => HashMap::new(), // Images have no resources
+            CanvasDocument::Text(_) => HashMap::new(),   // Text documents have no resources
+            CanvasDocument::Image(_) => HashMap::new(),  // Images have no resources
         }
     }
 
@@ -563,19 +608,13 @@ impl CanvasDocument {
     /// Save the document to a JSON string
     pub fn to_json(&self) -> Result<String, Box<dyn std::error::Error>> {
         match self {
-            CanvasDocument::Ocif(doc) => {
-                Ok(doc.to_json()?)
-            }
-            CanvasDocument::Tldraw(snapshot) => {
-                Ok(snapshot.to_json()?)
-            }
+            CanvasDocument::Ocif(doc) => Ok(doc.to_json()?),
+            CanvasDocument::Tldraw(snapshot) => Ok(snapshot.to_json()?),
             CanvasDocument::Text(text) => {
                 // For text documents, just return the text as JSON
                 Ok(format!("{{\"text\": {}}}", serde_json::to_string(text)?))
             }
-            CanvasDocument::Image(_) => {
-                Err("Cannot save image documents to JSON".into())
-            }
+            CanvasDocument::Image(_) => Err("Cannot save image documents to JSON".into()),
         }
     }
 
@@ -606,7 +645,10 @@ pub struct CanvasShape {
 pub enum ShapeType {
     Rectangle,
     Oval,
-    Arrow { start: (f64, f64), end: (f64, f64) },
+    Arrow {
+        start: (f64, f64),
+        end: (f64, f64),
+    },
     Text {
         content: String,
         size: f64,
@@ -638,25 +680,31 @@ impl Default for ShapeStyle {
 impl ShapeStyle {
     /// Get the stroke color using the current theme
     pub fn stroke_color(&self, theme: &Theme) -> Option<Color> {
-        self.stroke_color_name.as_ref()
+        self.stroke_color_name
+            .as_ref()
             .and_then(|name| parse_color(name, theme))
     }
 
     /// Get the fill color using the current theme
     pub fn fill_color(&self, theme: &Theme) -> Option<Color> {
-        self.fill_color_name.as_ref()
+        self.fill_color_name
+            .as_ref()
             .and_then(|name| parse_color(name, theme))
     }
 }
 
 impl CanvasShape {
     fn from_ocif_node(node: &Node) -> Self {
-        let (x, y) = node.position.as_ref()
+        let (x, y) = node
+            .position
+            .as_ref()
             .and_then(|pos| pos.get(0..2))
             .map(|pos| (pos[0], pos[1]))
             .unwrap_or((0.0, 0.0));
 
-        let (width, height) = node.size.as_ref()
+        let (width, height) = node
+            .size
+            .as_ref()
             .and_then(|size| size.get(0..2))
             .map(|size| (size[0], size[1]))
             .unwrap_or((100.0, 100.0));
@@ -667,7 +715,9 @@ impl CanvasShape {
                     "@ocif/node/rect" => ShapeType::Rectangle,
                     "@ocif/node/oval" => ShapeType::Oval,
                     "@ocif/node/text" => {
-                        let text = ext.properties.get("text")
+                        let text = ext
+                            .properties
+                            .get("text")
                             .and_then(|v| v.as_str())
                             .unwrap_or("");
                         ShapeType::Text {
@@ -679,15 +729,29 @@ impl CanvasShape {
                     }
                     "@ocif/node/arrow" => {
                         // Extract arrow start/end from extension
-                        let start = ext.properties.get("start")
+                        let start = ext
+                            .properties
+                            .get("start")
                             .and_then(|v| v.as_array())
                             .and_then(|arr| arr.get(0..2))
-                            .map(|arr| (arr[0].as_f64().unwrap_or(0.0), arr[1].as_f64().unwrap_or(0.0)))
+                            .map(|arr| {
+                                (
+                                    arr[0].as_f64().unwrap_or(0.0),
+                                    arr[1].as_f64().unwrap_or(0.0),
+                                )
+                            })
                             .unwrap_or((0.0, 0.0));
-                        let end = ext.properties.get("end")
+                        let end = ext
+                            .properties
+                            .get("end")
                             .and_then(|v| v.as_array())
                             .and_then(|arr| arr.get(0..2))
-                            .map(|arr| (arr[0].as_f64().unwrap_or(0.0), arr[1].as_f64().unwrap_or(0.0)))
+                            .map(|arr| {
+                                (
+                                    arr[0].as_f64().unwrap_or(0.0),
+                                    arr[1].as_f64().unwrap_or(0.0),
+                                )
+                            })
                             .unwrap_or((0.0, 0.0));
                         ShapeType::Arrow { start, end }
                     }
@@ -732,11 +796,13 @@ impl CanvasShape {
             return None;
         }
 
-
-
         let x = record.properties.get("x")?.as_f64().unwrap_or(0.0);
         let y = record.properties.get("y")?.as_f64().unwrap_or(0.0);
-        let rotation = record.properties.get("rotation").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let rotation = record
+            .properties
+            .get("rotation")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0);
         let props = match record.properties.get("props") {
             Some(val) => match val.as_object() {
                 Some(obj) => obj,
@@ -747,89 +813,80 @@ impl CanvasShape {
             }
         };
 
-        let (width, height) = if let Some(size_obj) = props.get("size").and_then(|v| v.as_object()) {
+        let (width, height) = if let Some(size_obj) = props.get("size").and_then(|v| v.as_object())
+        {
             // Draw shapes have size in props.size
             let w = match size_obj.get("w") {
                 Some(val) => val.as_f64().unwrap_or(100.0),
-                None => {
-                    100.0
-                }
+                None => 100.0,
             };
             let h = match size_obj.get("h") {
                 Some(val) => val.as_f64().unwrap_or(100.0),
-                None => {
-                    100.0
-                }
+                None => 100.0,
             };
             (w, h)
         } else {
             // Other shapes have w/h directly in props
             let w = match props.get("w") {
                 Some(val) => val.as_f64().unwrap_or(100.0),
-                None => {
-                    100.0
-                }
+                None => 100.0,
             };
             let h = match props.get("h") {
                 Some(val) => val.as_f64().unwrap_or(100.0),
-                None => {
-                    100.0
-                }
+                None => 100.0,
             };
             (w, h)
         };
 
         let shape_type_str = record.type_.as_deref().unwrap_or("");
-        if record.type_.as_deref() == Some("draw") {
-        }
+        if record.type_.as_deref() == Some("draw") {}
 
         let shape_type = match shape_type_str {
             "draw" => {
                 // Parse draw segments
                 let segments = match props.get("segments") {
-                    Some(segments_val) => {
-                        match segments_val.as_array() {
-                            Some(segments_array) => {
-                                let parsed_segments: Vec<Vec<(f64, f64)>> = segments_array.iter()
-                                    .filter_map(|segment| {
-                                        segment.get("points")?.as_array().map(|points_array| {
-                                            points_array.iter()
-                                                .filter_map(|point| {
-                                                    if let Some(obj) = point.as_object() {
-                                                        let x = obj.get("x")?.as_f64().unwrap_or(0.0);
-                                                        let y = obj.get("y")?.as_f64().unwrap_or(0.0);
-                                                        Some((x, y))
-                                                    } else {
-                                                        None
-                                                    }
-                                                })
-                                                .collect::<Vec<(f64, f64)>>()
-                                        })
+                    Some(segments_val) => match segments_val.as_array() {
+                        Some(segments_array) => {
+                            let parsed_segments: Vec<Vec<(f64, f64)>> = segments_array
+                                .iter()
+                                .filter_map(|segment| {
+                                    segment.get("points")?.as_array().map(|points_array| {
+                                        points_array
+                                            .iter()
+                                            .filter_map(|point| {
+                                                if let Some(obj) = point.as_object() {
+                                                    let x = obj.get("x")?.as_f64().unwrap_or(0.0);
+                                                    let y = obj.get("y")?.as_f64().unwrap_or(0.0);
+                                                    Some((x, y))
+                                                } else {
+                                                    None
+                                                }
+                                            })
+                                            .collect::<Vec<(f64, f64)>>()
                                     })
-                                    .collect();
-                                parsed_segments
-                            }
-                            None => {
-                                vec![]
-                            }
+                                })
+                                .collect();
+                            parsed_segments
                         }
-                    }
+                        None => {
+                            vec![]
+                        }
+                    },
                     None => {
                         vec![]
                     }
                 };
                 ShapeType::Draw(segments)
             }
-            "geo" => {
-                match props.get("geo")?.as_str()? {
-                    "rectangle" => ShapeType::Rectangle,
-                    "ellipse" => ShapeType::Oval,
-                    _ => ShapeType::Rectangle,
-                }
-            }
+            "geo" => match props.get("geo")?.as_str()? {
+                "rectangle" => ShapeType::Rectangle,
+                "ellipse" => ShapeType::Oval,
+                _ => ShapeType::Rectangle,
+            },
             "text" => {
                 // Try simple text first, then richText
-                let content = if let Some(simple_text) = props.get("text").and_then(|v| v.as_str()) {
+                let content = if let Some(simple_text) = props.get("text").and_then(|v| v.as_str())
+                {
                     simple_text.to_string()
                 } else if let Some(rich_text) = props.get("richText") {
                     // Extract text from richText structure
@@ -843,11 +900,14 @@ impl CanvasShape {
                     Some("m") => 16.0,  // medium
                     Some("l") => 24.0,  // large
                     Some("xl") => 32.0, // extra large
-                    _ => 16.0, // default
+                    _ => 16.0,          // default
                 };
                 let scale = props.get("scale").and_then(|v| v.as_f64()).unwrap_or(1.0);
                 let size = base_size * scale;
-                let color = props.get("color").and_then(|v| v.as_str()).map(|s| s.to_string());
+                let color = props
+                    .get("color")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
                 ShapeType::Text {
                     content,
                     size,
@@ -886,8 +946,7 @@ impl CanvasShape {
             style,
         };
 
-        if record.type_.as_deref() == Some("draw") {
-        }
+        if record.type_.as_deref() == Some("draw") {}
 
         Some(shape)
     }
@@ -903,7 +962,9 @@ fn extract_text_from_rich_text(rich_text: &serde_json::Value) -> String {
                     "paragraph" => {
                         if let Some(para_content) = item.get("content").and_then(|c| c.as_array()) {
                             for para_item in para_content {
-                                if let Some(text_content) = para_item.get("text").and_then(|t| t.as_str()) {
+                                if let Some(text_content) =
+                                    para_item.get("text").and_then(|t| t.as_str())
+                                {
                                     text.push_str(text_content);
                                 }
                             }
@@ -939,4 +1000,3 @@ fn parse_color(color_str: &str, theme: &Theme) -> Option<Color> {
     // For unknown color names, return the theme's default stroke color
     Some(theme.default_stroke)
 }
-

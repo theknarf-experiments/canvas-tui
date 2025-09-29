@@ -1,10 +1,10 @@
-
-
 use clap::{Parser, Subcommand};
 use crossterm::execute;
-use crossterm::terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen};
-use ratatui::backend::CrosstermBackend;
+use crossterm::terminal::{
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+};
 use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
 use std::io;
 use std::path::PathBuf;
 
@@ -82,8 +82,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Some(Commands::TestTldraw { file }) => {
-            use std::fs;
             use canvas::tldraw::TldrawSnapshot;
+            use std::fs;
 
             let content = fs::read_to_string(&file)?;
             match TldrawSnapshot::from_json_flexible(&content) {
@@ -93,8 +93,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         Some(Commands::DebugShapes { file }) => {
-            use std::fs;
             use canvas::canvas::CanvasDocument;
+            use std::fs;
 
             let content = fs::read_to_string(&file)?;
             match CanvasDocument::load_tldraw(&content) {
@@ -102,25 +102,45 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let shapes = document.get_shapes();
                     println!("Found {} shapes:", shapes.len());
                     for shape in shapes {
-                        println!("Shape: {} at ({}, {}) size {}x{}", 
-                            shape.id, shape.x, shape.y, shape.width, shape.height);
-                          match &shape.shape_type {
-                               canvas::canvas::ShapeType::Text { content, size, rotation, color } => {
-                                  println!("  Text: \"{}\" size: {:.1}, rotation: {:.1}°, color: {:?}", content, size, rotation * 180.0 / std::f64::consts::PI, color);
-                              }
-                               canvas::canvas::ShapeType::Draw(segments) => {
-                                  println!("  Draw shape with {} segments", segments.len());
-                                  for (i, segment) in segments.iter().enumerate() {
-                                      println!("    Segment {}: {} points", i, segment.len());
-                                      if !segment.is_empty() {
-                                          println!("      First point: ({}, {})", segment[0].0, segment[0].1);
-                                          println!("      Last point: ({}, {})", segment.last().unwrap().0, segment.last().unwrap().1);
-                                      }
-                                  }
-                              }
-                              other => println!("  Type: {:?}", other),
-                          }
-                     }
+                        println!(
+                            "Shape: {} at ({}, {}) size {}x{}",
+                            shape.id, shape.x, shape.y, shape.width, shape.height
+                        );
+                        match &shape.shape_type {
+                            canvas::canvas::ShapeType::Text {
+                                content,
+                                size,
+                                rotation,
+                                color,
+                            } => {
+                                println!(
+                                    "  Text: \"{}\" size: {:.1}, rotation: {:.1}°, color: {:?}",
+                                    content,
+                                    size,
+                                    rotation * 180.0 / std::f64::consts::PI,
+                                    color
+                                );
+                            }
+                            canvas::canvas::ShapeType::Draw(segments) => {
+                                println!("  Draw shape with {} segments", segments.len());
+                                for (i, segment) in segments.iter().enumerate() {
+                                    println!("    Segment {}: {} points", i, segment.len());
+                                    if !segment.is_empty() {
+                                        println!(
+                                            "      First point: ({}, {})",
+                                            segment[0].0, segment[0].1
+                                        );
+                                        println!(
+                                            "      Last point: ({}, {})",
+                                            segment.last().unwrap().0,
+                                            segment.last().unwrap().1
+                                        );
+                                    }
+                                }
+                            }
+                            other => println!("  Type: {:?}", other),
+                        }
+                    }
                 }
                 Err(e) => eprintln!("Error: {}", e),
             }

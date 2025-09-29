@@ -80,7 +80,10 @@ impl TLRecord {
             self.id[..colon_pos].to_string()
         } else {
             // Fallback to type_ if available
-            self.type_.as_ref().unwrap_or(&"unknown".to_string()).clone()
+            self.type_
+                .as_ref()
+                .unwrap_or(&"unknown".to_string())
+                .clone()
         }
     }
 }
@@ -223,7 +226,10 @@ impl TldrawFile {
 
     /// Get all shapes from the file
     pub fn shapes(&self) -> Vec<TLRecord> {
-        self.records.as_ref().unwrap_or(&vec![]).iter()
+        self.records
+            .as_ref()
+            .unwrap_or(&vec![])
+            .iter()
             .filter(|record| record.effective_type_name() == "shape")
             .cloned()
             .collect()
@@ -231,7 +237,10 @@ impl TldrawFile {
 
     /// Get all assets from the file
     pub fn assets(&self) -> Vec<TLRecord> {
-        self.records.as_ref().unwrap_or(&vec![]).iter()
+        self.records
+            .as_ref()
+            .unwrap_or(&vec![])
+            .iter()
             .filter(|record| record.effective_type_name() == "asset")
             .cloned()
             .collect()
@@ -239,7 +248,10 @@ impl TldrawFile {
 
     /// Get all pages from the file
     pub fn pages(&self) -> Vec<TLRecord> {
-        self.records.as_ref().unwrap_or(&vec![]).iter()
+        self.records
+            .as_ref()
+            .unwrap_or(&vec![])
+            .iter()
             .filter(|record| record.effective_type_name() == "page")
             .cloned()
             .collect()
@@ -259,19 +271,36 @@ impl TldrawSnapshot {
         }
 
         // Check that at least some records have the expected Tldraw structure
-        let valid_count = records.iter().filter(|record| {
-            let effective_type = record.effective_type_name();
-            !record.id.is_empty() &&
-            !effective_type.is_empty() &&
-            matches!(effective_type.as_str(), "shape" | "page" | "document" | "asset" | "instance" | "instance_page_state" | "binding" | "pointer" | "user" | "user_presence")
-        }).count();
+        let valid_count = records
+            .iter()
+            .filter(|record| {
+                let effective_type = record.effective_type_name();
+                !record.id.is_empty()
+                    && !effective_type.is_empty()
+                    && matches!(
+                        effective_type.as_str(),
+                        "shape"
+                            | "page"
+                            | "document"
+                            | "asset"
+                            | "instance"
+                            | "instance_page_state"
+                            | "binding"
+                            | "pointer"
+                            | "user"
+                            | "user_presence"
+                    )
+            })
+            .count();
 
         // Require at least 50% of records to be valid Tldraw records
         valid_count >= records.len() / 2
     }
 
     /// Extract records from generic JSON structure
-    fn extract_records_from_generic(value: serde_json::Value) -> Result<Self, Box<dyn std::error::Error>> {
+    fn extract_records_from_generic(
+        value: serde_json::Value,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         // Try different strategies to extract records from the JSON
 
         // Strategy 1: Look for a "records" array
@@ -291,7 +320,9 @@ impl TldrawSnapshot {
                                 store.insert(key, record);
                             }
                             return Ok(TldrawSnapshot {
-                                schema: value.get("schema").and_then(|s| serde_json::from_value(s.clone()).ok()),
+                                schema: value
+                                    .get("schema")
+                                    .and_then(|s| serde_json::from_value(s.clone()).ok()),
                                 store: Some(store),
                             });
                         }
@@ -315,7 +346,9 @@ impl TldrawSnapshot {
                     let records_vec: Vec<TLRecord> = records.values().cloned().collect();
                     if Self::validate_tldraw_records(&records_vec) {
                         return Ok(TldrawSnapshot {
-                            schema: value.get("schema").and_then(|s| serde_json::from_value(s.clone()).ok()),
+                            schema: value
+                                .get("schema")
+                                .and_then(|s| serde_json::from_value(s.clone()).ok()),
                             store: Some(records),
                         });
                     }
@@ -338,7 +371,9 @@ impl TldrawSnapshot {
                         let records_vec: Vec<TLRecord> = records.values().cloned().collect();
                         if Self::validate_tldraw_records(&records_vec) {
                             return Ok(TldrawSnapshot {
-                                schema: document.get("schema").and_then(|s| serde_json::from_value(s.clone()).ok()),
+                                schema: document
+                                    .get("schema")
+                                    .and_then(|s| serde_json::from_value(s.clone()).ok()),
                                 store: Some(records),
                             });
                         }
@@ -371,7 +406,10 @@ impl TldrawSnapshot {
             }
         }
 
-        Err("Could not extract records from the JSON structure. The file format is not recognized.".into())
+        Err(
+            "Could not extract records from the JSON structure. The file format is not recognized."
+                .into(),
+        )
     }
 
     /// Try to parse as flexible format
@@ -379,38 +417,40 @@ impl TldrawSnapshot {
         // First try parsing as the flexible enum that handles multiple formats
         match serde_json::from_str::<TldrawData>(json) {
             Ok(data) => {
-        match data {
-            TldrawData::File(file) => Ok(file.to_snapshot()),
-            TldrawData::Records(records) => {
-                // Validate records
-                if Self::validate_tldraw_records(&records) {
-                    // Convert records array to snapshot
-                    let mut store = HashMap::new();
-                    for record in records {
-                        let key = format!("{}:{}", record.effective_type_name(), record.id);
-                        store.insert(key, record);
+                match data {
+                    TldrawData::File(file) => Ok(file.to_snapshot()),
+                    TldrawData::Records(records) => {
+                        // Validate records
+                        if Self::validate_tldraw_records(&records) {
+                            // Convert records array to snapshot
+                            let mut store = HashMap::new();
+                            for record in records {
+                                let key = format!("{}:{}", record.effective_type_name(), record.id);
+                                store.insert(key, record);
+                            }
+                            Ok(TldrawSnapshot {
+                                schema: None,
+                                store: Some(store),
+                            })
+                        } else {
+                            Err("Records array does not contain valid Tldraw records".into())
+                        }
                     }
-                    Ok(TldrawSnapshot {
-                        schema: None,
-                        store: Some(store),
-                    })
-                } else {
-                    Err("Records array does not contain valid Tldraw records".into())
+                    TldrawData::Snapshot(snapshot) => Ok(snapshot),
+                    TldrawData::Generic(value) => {
+                        // Try to extract records from the generic JSON
+                        Self::extract_records_from_generic(value)
+                    }
                 }
-            }
-            TldrawData::Snapshot(snapshot) => Ok(snapshot),
-            TldrawData::Generic(value) => {
-                // Try to extract records from the generic JSON
-                Self::extract_records_from_generic(value)
-            }
-        }
             }
             Err(e) => {
                 // If parsing fails, try to parse as raw JSON to see the structure
                 match serde_json::from_str::<serde_json::Value>(json) {
                     Ok(value) => {
                         eprintln!("Failed to parse Tldraw file. Expected one of:");
-                        eprintln!("1. Full file format: {{tldrawFileFormatVersion, schema, records}}");
+                        eprintln!(
+                            "1. Full file format: {{tldrawFileFormatVersion, schema, records}}"
+                        );
                         eprintln!("2. Records array: [record, record, ...]");
                         eprintln!("3. Snapshot format: {{schema, store}}");
                         eprintln!("");
@@ -432,7 +472,10 @@ impl TldrawSnapshot {
 
     /// Get all shapes from the snapshot
     pub fn shapes(&self) -> Vec<TLRecord> {
-        self.store.as_ref().unwrap_or(&HashMap::new()).values()
+        self.store
+            .as_ref()
+            .unwrap_or(&HashMap::new())
+            .values()
             .filter(|record| record.effective_type_name() == "shape")
             .cloned()
             .collect()
@@ -440,7 +483,10 @@ impl TldrawSnapshot {
 
     /// Get all assets from the snapshot
     pub fn assets(&self) -> Vec<TLRecord> {
-        self.store.as_ref().unwrap_or(&HashMap::new()).values()
+        self.store
+            .as_ref()
+            .unwrap_or(&HashMap::new())
+            .values()
             .filter(|record| record.effective_type_name() == "asset")
             .cloned()
             .collect()
@@ -448,7 +494,10 @@ impl TldrawSnapshot {
 
     /// Get all pages from the snapshot
     pub fn pages(&self) -> Vec<TLRecord> {
-        self.store.as_ref().unwrap_or(&HashMap::new()).values()
+        self.store
+            .as_ref()
+            .unwrap_or(&HashMap::new())
+            .values()
             .filter(|record| record.effective_type_name() == "page")
             .cloned()
             .collect()

@@ -1,9 +1,10 @@
 use crate::buffer::Buffer;
 use crate::canvas::CanvasDocument;
-use crate::commands::{create_command_registry, CommandRegistry};
+use crate::commands::{CommandRegistry, create_command_registry};
 use crate::theme::Theme;
-use image::{GenericImageView, imageops};
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
+use ignore;
+use image::{GenericImageView, imageops};
 use ratatui::backend::Backend;
 use ratatui::layout::{Constraint, Direction, Layout};
 use ratatui::style::{Color, Style};
@@ -112,14 +113,19 @@ pub enum Command {
     SetTheme(String),
     ListThemes,
 
-
-
     // Quit
     Quit,
 
     // Mapping commands
-    MapKey { mode: Mode, from: KeySequence, to: KeySequence },
-    UnmapKey { mode: Mode, key: KeySequence },
+    MapKey {
+        mode: Mode,
+        from: KeySequence,
+        to: KeySequence,
+    },
+    UnmapKey {
+        mode: Mode,
+        key: KeySequence,
+    },
     ListMappings(Option<Mode>),
 
     // Fuzzy finder
@@ -203,40 +209,112 @@ impl KeyMap {
         let normal_mode = Mode::Normal;
 
         // Navigation
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('h'))), Command::PanLeft);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Left)), Command::PanLeft);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('j'))), Command::PanDown);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Down)), Command::PanDown);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('k'))), Command::PanUp);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Up)), Command::PanUp);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('l'))), Command::PanRight);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Right)), Command::PanRight);
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('h'))),
+            Command::PanLeft,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Left)),
+            Command::PanLeft,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('j'))),
+            Command::PanDown,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Down)),
+            Command::PanDown,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('k'))),
+            Command::PanUp,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Up)),
+            Command::PanUp,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('l'))),
+            Command::PanRight,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Right)),
+            Command::PanRight,
+        );
 
         // Zoom
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('+'))), Command::ZoomIn);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('='))), Command::ZoomIn);
-        mappings.insert((normal_mode.clone(), KeySequence::shift(KeyCode::Char('+'))), Command::ZoomInFine);
-        mappings.insert((normal_mode.clone(), KeySequence::shift(KeyCode::Char('='))), Command::ZoomInFine);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('-'))), Command::ZoomOut);
-        mappings.insert((normal_mode.clone(), KeySequence::shift(KeyCode::Char('-'))), Command::ZoomOutFine);
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('+'))),
+            Command::ZoomIn,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('='))),
+            Command::ZoomIn,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::shift(KeyCode::Char('+'))),
+            Command::ZoomInFine,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::shift(KeyCode::Char('='))),
+            Command::ZoomInFine,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('-'))),
+            Command::ZoomOut,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::shift(KeyCode::Char('-'))),
+            Command::ZoomOutFine,
+        );
 
         // Viewport control
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('c'))), Command::CenterViewport);
-        mappings.insert((normal_mode.clone(), KeySequence::ctrl(KeyCode::Char('g'))), Command::JumpTop);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('G'))), Command::JumpBottom);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('0'))), Command::JumpLeft);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('$'))), Command::JumpRight);
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('c'))),
+            Command::CenterViewport,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::ctrl(KeyCode::Char('g'))),
+            Command::JumpTop,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('G'))),
+            Command::JumpBottom,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('0'))),
+            Command::JumpLeft,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('$'))),
+            Command::JumpRight,
+        );
 
         // Mode switching
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('v'))), Command::EnterVisualMode);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('i'))), Command::EnterInsertMode);
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char(':'))), Command::EnterCommandMode);
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('v'))),
+            Command::EnterVisualMode,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('i'))),
+            Command::EnterInsertMode,
+        );
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char(':'))),
+            Command::EnterCommandMode,
+        );
 
         // Quit (starts command mode with 'q')
-        mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('q'))), Command::Quit);
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::simple(KeyCode::Char('q'))),
+            Command::Quit,
+        );
 
         // Fuzzy finder
-        mappings.insert((normal_mode.clone(), KeySequence::ctrl(KeyCode::Char('f'))), Command::FuzzyFind);
+        mappings.insert(
+            (normal_mode.clone(), KeySequence::ctrl(KeyCode::Char('f'))),
+            Command::FuzzyFind,
+        );
 
         Self { mappings }
     }
@@ -254,7 +332,8 @@ impl KeyMap {
     }
 
     pub fn mappings_for_mode(&self, mode: &Mode) -> Vec<(&KeySequence, &Command)> {
-        self.mappings.iter()
+        self.mappings
+            .iter()
             .filter(|((m, _), _)| m == mode)
             .map(|((_, k), c)| (k, c))
             .collect()
@@ -269,7 +348,8 @@ pub struct App {
     pub buffers: Vec<Buffer>,
     pub current_buffer_index: usize,
     pub picker: ratatui_image::picker::Picker,
-    pub image_protocols: std::collections::HashMap<usize, ratatui_image::protocol::StatefulProtocol>,
+    pub image_protocols:
+        std::collections::HashMap<usize, ratatui_image::protocol::StatefulProtocol>,
     pub status_message: String,
     pub mode: Mode,
     pub selected_shapes: Vec<String>,
@@ -293,9 +373,12 @@ impl App {
         Self {
             buffers: vec![Buffer::empty()],
             current_buffer_index: 0,
-            picker: ratatui_image::picker::Picker::from_query_stdio().unwrap_or_else(|_| ratatui_image::picker::Picker::from_fontsize((8, 16))),
+            picker: ratatui_image::picker::Picker::from_query_stdio()
+                .unwrap_or_else(|_| ratatui_image::picker::Picker::from_fontsize((8, 16))),
             image_protocols: std::collections::HashMap::new(),
-            status_message: "h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, i insert, : command, q quit".to_string(),
+            status_message:
+                "h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, i insert, : command, q quit"
+                    .to_string(),
             mode: Mode::Normal,
             selected_shapes: Vec::new(),
             command_history: Vec::new(),
@@ -386,12 +469,12 @@ impl App {
         Ok(())
     }
 
-
-
     pub fn center_viewport_on_content(&mut self) {
         if let Some(buffer) = self.buffers.get_mut(self.current_buffer_index) {
             match buffer {
-                Buffer::Document { document, viewport, .. } => {
+                Buffer::Document {
+                    document, viewport, ..
+                } => {
                     if let Some(document) = document {
                         if let Some((min_x, min_y, max_x, max_y)) = document.get_bounds() {
                             let center_x = (min_x + max_x) / 2.0;
@@ -407,9 +490,9 @@ impl App {
                             // For complex documents, use a minimum zoom level to show more detail
                             // If content is very spread out, use at least 0.02 zoom, otherwise fit it
                             let zoom = if fit_zoom < 0.02 {
-                                0.02  // Minimum zoom to show some detail
+                                0.02 // Minimum zoom to show some detail
                             } else {
-                                fit_zoom.min(1.0)  // Don't zoom in more than 1:1
+                                fit_zoom.min(1.0) // Don't zoom in more than 1:1
                             };
 
                             viewport.x = center_x - (viewport.width as f64 / 2.0) / zoom;
@@ -418,7 +501,11 @@ impl App {
                         }
                     }
                 }
-                Buffer::Image { image_data, viewport, .. } => {
+                Buffer::Image {
+                    image_data,
+                    viewport,
+                    ..
+                } => {
                     // For images, center the viewport and set zoom to fit the image
                     let (img_width, img_height) = image_data.dimensions();
 
@@ -430,10 +517,10 @@ impl App {
                     // Use the fit zoom, but don't zoom in more than 1:1 for images
                     let zoom = fit_zoom.min(1.0);
 
-                     // Center the image
-                     viewport.x = 0.0;
-                     viewport.y = 0.0;
-                     viewport.zoom = zoom;
+                    // Center the image
+                    viewport.x = 0.0;
+                    viewport.y = 0.0;
+                    viewport.zoom = zoom;
                 }
                 _ => {}
             }
@@ -446,30 +533,30 @@ impl App {
 
             if let Event::Key(key) = event::read()? {
                 let should_exit = match self.mode.clone() {
-                     Mode::Normal => {
-                          self.handle_normal_mode(key);
-                          false
-                      }
-                     Mode::Visual => {
-                          self.handle_visual_mode(key);
-                          false
-                      }
-                      Mode::Insert => {
-                           self.handle_insert_mode(key);
-                           false
-                       }
-                      Mode::Command(ref cmd) => self.handle_command_mode(key, cmd.clone()),
-                      Mode::FuzzyFinder => {
-                           self.handle_fuzzy_finder_mode(key);
-                           false
-                       }
-                     Mode::Help => {
-                          // Any key exits help mode
-                          self.mode = Mode::Normal;
-                          self.status_message = "h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, i insert, : command, q quit".to_string();
-                          // Restore previous document if it existed
-                          false
-                      }
+                    Mode::Normal => {
+                        self.handle_normal_mode(key);
+                        false
+                    }
+                    Mode::Visual => {
+                        self.handle_visual_mode(key);
+                        false
+                    }
+                    Mode::Insert => {
+                        self.handle_insert_mode(key);
+                        false
+                    }
+                    Mode::Command(ref cmd) => self.handle_command_mode(key, cmd.clone()),
+                    Mode::FuzzyFinder => {
+                        self.handle_fuzzy_finder_mode(key);
+                        false
+                    }
+                    Mode::Help => {
+                        // Any key exits help mode
+                        self.mode = Mode::Normal;
+                        self.status_message = "h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, i insert, : command, q quit".to_string();
+                        // Restore previous document if it existed
+                        false
+                    }
                 };
 
                 if should_exit {
@@ -559,7 +646,8 @@ impl App {
             }
             Command::EnterVisualMode => {
                 self.mode = Mode::Visual;
-                self.status_message = "Select shapes with mouse, d delete, y copy, Esc normal".to_string();
+                self.status_message =
+                    "Select shapes with mouse, d delete, y copy, Esc normal".to_string();
             }
             Command::EnterInsertMode => {
                 self.mode = Mode::Insert;
@@ -619,7 +707,9 @@ impl App {
         match key.code {
             KeyCode::Esc => {
                 self.mode = Mode::Normal;
-                self.status_message = "NORMAL: h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, : command, q quit".to_string();
+                self.status_message =
+                    "NORMAL: h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, : command, q quit"
+                        .to_string();
             }
             KeyCode::Char('d') => {
                 // Delete selected shapes
@@ -658,7 +748,8 @@ impl App {
                 self.status_message = "NORMAL: h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, i insert, : command, q quit".to_string();
             }
             KeyCode::Enter => {
-                if !self.fuzzy_matches.is_empty() && self.fuzzy_selected < self.fuzzy_matches.len() {
+                if !self.fuzzy_matches.is_empty() && self.fuzzy_selected < self.fuzzy_matches.len()
+                {
                     let selected_file = self.fuzzy_matches[self.fuzzy_selected].0.clone();
                     self.mode = Mode::Normal;
                     self.status_message = format!("Selected: {}", selected_file);
@@ -672,26 +763,50 @@ impl App {
                                         if json.get("nodes").is_some() {
                                             // OCIF
                                             match self.load_ocif_file(path) {
-                                                Ok(_) => self.status_message = format!("Loaded OCIF file '{}'", selected_file),
-                                                Err(e) => self.status_message = format!("Error loading OCIF file: {}", e),
+                                                Ok(_) => {
+                                                    self.status_message = format!(
+                                                        "Loaded OCIF file '{}'",
+                                                        selected_file
+                                                    )
+                                                }
+                                                Err(e) => {
+                                                    self.status_message =
+                                                        format!("Error loading OCIF file: {}", e)
+                                                }
                                             }
-                                        } else if json.get("records").is_some() || json.get("store").is_some() || json.get("document").is_some() {
+                                        } else if json.get("records").is_some()
+                                            || json.get("store").is_some()
+                                            || json.get("document").is_some()
+                                        {
                                             // Tldraw
                                             match self.load_tldraw_file(path) {
-                                                Ok(_) => self.status_message = format!("Loaded Tldraw file '{}'", selected_file),
-                                                Err(e) => self.status_message = format!("Error loading Tldraw file: {}", e),
+                                                Ok(_) => {
+                                                    self.status_message = format!(
+                                                        "Loaded Tldraw file '{}'",
+                                                        selected_file
+                                                    )
+                                                }
+                                                Err(e) => {
+                                                    self.status_message =
+                                                        format!("Error loading Tldraw file: {}", e)
+                                                }
                                             }
                                         } else {
-                                            self.status_message = format!("Unknown JSON format in '{}'", selected_file);
+                                            self.status_message = format!(
+                                                "Unknown JSON format in '{}'",
+                                                selected_file
+                                            );
                                         }
                                     }
                                     Err(_) => {
-                                        self.status_message = format!("File '{}' is not valid JSON", selected_file);
+                                        self.status_message =
+                                            format!("File '{}' is not valid JSON", selected_file);
                                     }
                                 }
                             }
                             Err(e) => {
-                                self.status_message = format!("Error reading file '{}': {}", selected_file, e);
+                                self.status_message =
+                                    format!("Error reading file '{}': {}", selected_file, e);
                             }
                         }
                     } else {
@@ -727,26 +842,18 @@ impl App {
         self.fuzzy_selected = 0;
         self.populate_fuzzy_files();
         self.update_fuzzy_matches();
-        self.status_message = "Fuzzy finder: type to search, Enter to select, Esc to cancel".to_string();
+        self.status_message =
+            "Fuzzy finder: type to search, Enter to select, Esc to cancel".to_string();
     }
 
     fn populate_fuzzy_files(&mut self) {
         self.fuzzy_files.clear();
-        let current_dir = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        self.walk_dir(&current_dir);
-    }
-
-    fn walk_dir(&mut self, dir: &std::path::Path) {
-        if let Ok(entries) = std::fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                if let Ok(file_type) = entry.file_type() {
-                    if file_type.is_file() {
-                        if let Some(path_str) = entry.path().to_str() {
-                            self.fuzzy_files.push(path_str.to_string());
-                        }
-                    } else if file_type.is_dir() {
-                        // Recurse into subdirectories, but limit depth to avoid too many files
-                        self.walk_dir(&entry.path());
+        let walker = ignore::WalkBuilder::new(".").build();
+        for result in walker {
+            if let Ok(entry) = result {
+                if entry.file_type().map_or(false, |ft| ft.is_file()) {
+                    if let Some(path_str) = entry.path().to_str() {
+                        self.fuzzy_files.push(path_str.to_string());
                     }
                 }
             }
@@ -774,7 +881,11 @@ impl App {
         self.fuzzy_selected = 0;
     }
 
-    fn handle_command_mode(&mut self, key: crossterm::event::KeyEvent, current_cmd: String) -> bool {
+    fn handle_command_mode(
+        &mut self,
+        key: crossterm::event::KeyEvent,
+        current_cmd: String,
+    ) -> bool {
         match key.code {
             KeyCode::Enter => {
                 // Add command to history if it's not empty and not already the last command
@@ -794,7 +905,8 @@ impl App {
             KeyCode::Backspace => {
                 if current_cmd.is_empty() {
                     self.mode = Mode::Normal;
-                    self.status_message = "h/j/k/l pan, +/- zoom, v visual, i insert, : command, q quit".to_string();
+                    self.status_message =
+                        "h/j/k/l pan, +/- zoom, v visual, i insert, : command, q quit".to_string();
                     self.history_index = None;
                 } else {
                     let new_cmd = current_cmd[..current_cmd.len().saturating_sub(1)].to_string();
@@ -808,7 +920,8 @@ impl App {
             }
             KeyCode::Esc => {
                 self.mode = Mode::Normal;
-                self.status_message = "h/j/k/l pan, +/- zoom, v visual, i insert, : command, q quit".to_string();
+                self.status_message =
+                    "h/j/k/l pan, +/- zoom, v visual, i insert, : command, q quit".to_string();
                 self.history_index = None;
                 // Reset completion state
                 self.completion_candidates.clear();
@@ -864,7 +977,7 @@ impl App {
                 self.completion_index = None;
                 false
             }
-            _ => false
+            _ => false,
         }
     }
 
@@ -872,7 +985,11 @@ impl App {
         let mappings = if let Some(mode) = mode {
             self.keymap.mappings_for_mode(&mode)
         } else {
-            self.keymap.all_mappings().iter().map(|((_, k), c)| (k, c)).collect()
+            self.keymap
+                .all_mappings()
+                .iter()
+                .map(|((_, k), c)| (k, c))
+                .collect()
         };
 
         let mut lines = Vec::new();
@@ -999,9 +1116,15 @@ impl App {
             }
         } else {
             // We're completing a command name (could be partial)
-            let partial = parts.get(0).copied().unwrap_or("").strip_prefix(':').unwrap_or("");
+            let partial = parts
+                .get(0)
+                .copied()
+                .unwrap_or("")
+                .strip_prefix(':')
+                .unwrap_or("");
             let all_commands: Vec<String> = self.commands.keys().map(|s| s.to_string()).collect();
-            self.completion_candidates = all_commands.into_iter()
+            self.completion_candidates = all_commands
+                .into_iter()
                 .filter(|cmd| cmd.starts_with(partial))
                 .collect();
         }
@@ -1035,7 +1158,9 @@ impl App {
             completed.clone()
         } else {
             // Completing command name or last argument - replace the last part
-            let mut new_parts: Vec<String> = parts.iter().take(parts.len() - 1)
+            let mut new_parts: Vec<String> = parts
+                .iter()
+                .take(parts.len() - 1)
                 .map(|s| s.to_string())
                 .collect();
             new_parts.push(completed.clone());
@@ -1086,13 +1211,12 @@ impl App {
         }
     }
 
-
-
     fn ui(&mut self, f: &mut Frame) {
         let size = f.area();
 
         // Determine if we need to show completion
-        let show_completion = !self.completion_candidates.is_empty() && matches!(self.mode, Mode::Command(_));
+        let show_completion =
+            !self.completion_candidates.is_empty() && matches!(self.mode, Mode::Command(_));
 
         // Update viewport sizes for all buffers that have viewports
         let bottom_height = if show_completion { 3 } else { 2 }; // Info line + completion line (if shown) + command line
@@ -1104,8 +1228,8 @@ impl App {
         }
 
         let mut constraints = vec![
-            Constraint::Min(1),      // Canvas
-            Constraint::Length(1),   // Info line
+            Constraint::Min(1),    // Canvas
+            Constraint::Length(1), // Info line
         ];
 
         if show_completion {
@@ -1122,14 +1246,27 @@ impl App {
         // Canvas area - render current buffer
         let canvas_area = chunks[0];
         if self.current_buffer_index < self.buffers.len() {
-            if let Some(Buffer::Image { image_data, viewport, .. }) = self.buffers.get(self.current_buffer_index) {
+            if let Some(Buffer::Image {
+                image_data,
+                viewport,
+                ..
+            }) = self.buffers.get(self.current_buffer_index)
+            {
                 // For image buffers, handle zoom and pan properly
                 // Resize image based on zoom level
-                let resized_image = if (viewport.zoom - 1.0).abs() > 0.01 {  // Avoid floating point precision issues
+                let resized_image = if (viewport.zoom - 1.0).abs() > 0.01 {
+                    // Avoid floating point precision issues
                     let scale = viewport.zoom;
-                    let new_width = ((image_data.width() as f64 * scale).max(1.0) as u32).min(10000);  // Reasonable max to prevent memory issues
-                    let new_height = ((image_data.height() as f64 * scale).max(1.0) as u32).min(10000);
-                    let resized = image::imageops::resize(image_data, new_width, new_height, image::imageops::FilterType::Lanczos3);
+                    let new_width =
+                        ((image_data.width() as f64 * scale).max(1.0) as u32).min(10000); // Reasonable max to prevent memory issues
+                    let new_height =
+                        ((image_data.height() as f64 * scale).max(1.0) as u32).min(10000);
+                    let resized = image::imageops::resize(
+                        image_data,
+                        new_width,
+                        new_height,
+                        image::imageops::FilterType::Lanczos3,
+                    );
                     image::DynamicImage::from(resized)
                 } else {
                     image_data.clone()
@@ -1162,12 +1299,20 @@ impl App {
 
                     if crop_width > 0 && crop_height > 0 {
                         // Crop the image from left and/or top
-                        let cropped = imageops::crop_imm(&resized_image, safe_left_crop, safe_top_crop, crop_width, crop_height).to_image();
+                        let cropped = imageops::crop_imm(
+                            &resized_image,
+                            safe_left_crop,
+                            safe_top_crop,
+                            crop_width,
+                            crop_height,
+                        )
+                        .to_image();
                         let cropped_image = image::DynamicImage::ImageRgba8(cropped);
 
                         // Create protocol with cropped image
                         let protocol = self.picker.new_resize_protocol(cropped_image);
-                        self.image_protocols.insert(self.current_buffer_index, protocol);
+                        self.image_protocols
+                            .insert(self.current_buffer_index, protocol);
 
                         // Place with proper pan offset (accounting for cropped negative pan)
                         let final_x = canvas_area.x as i16 + pan_x_i16.max(0);
@@ -1183,7 +1328,8 @@ impl App {
                     } else {
                         // No valid cropping possible, fall back to original
                         let protocol = self.picker.new_resize_protocol(resized_image);
-                        self.image_protocols.insert(self.current_buffer_index, protocol);
+                        self.image_protocols
+                            .insert(self.current_buffer_index, protocol);
 
                         // Place with proper pan offset
                         let final_x = canvas_area.x as i16 + pan_x_i16.max(0);
@@ -1200,7 +1346,8 @@ impl App {
                 } else {
                     // No cropping needed, use original pan logic
                     let protocol = self.picker.new_resize_protocol(resized_image);
-                    self.image_protocols.insert(self.current_buffer_index, protocol);
+                    self.image_protocols
+                        .insert(self.current_buffer_index, protocol);
 
                     // Apply pan offset - this causes the image to disappear when moved out of bounds
                     let pan_x_i16 = pan_x as i16;
@@ -1209,7 +1356,12 @@ impl App {
                     let new_x = canvas_area.x as i16 + pan_x_i16;
                     let new_y = canvas_area.y as i16 + pan_y_i16;
 
-                    let final_area = ratatui::layout::Rect::new(new_x as u16, new_y as u16, canvas_area.width, canvas_area.height);
+                    let final_area = ratatui::layout::Rect::new(
+                        new_x as u16,
+                        new_y as u16,
+                        canvas_area.width,
+                        canvas_area.height,
+                    );
 
                     (false, final_area)
                 };
@@ -1221,7 +1373,13 @@ impl App {
                 }
             } else if let Some(buffer) = self.buffers.get(self.current_buffer_index) {
                 // Use regular rendering for other buffer types
-                buffer.render(canvas_area, f.buffer_mut(), &self.theme, &self.commands, &self.keymap);
+                buffer.render(
+                    canvas_area,
+                    f.buffer_mut(),
+                    &self.theme,
+                    &self.commands,
+                    &self.keymap,
+                );
             }
         }
 
@@ -1255,29 +1413,43 @@ impl App {
             f.render_widget(query_paragraph, overlay_layout[0]);
 
             // Results list
-            let results: Vec<Line> = self.fuzzy_matches.iter().enumerate().take(10).map(|(i, (file, _))| {
-                let style = if i == self.fuzzy_selected {
-                    Style::default().fg(Color::Black).bg(Color::White)
-                } else {
-                    Style::default().fg(Color::White)
-                };
-                Line::from(Span::styled(file.clone(), style))
-            }).collect();
-            let results_paragraph = Paragraph::new(Text::from(results))
-                .wrap(ratatui::widgets::Wrap { trim: true });
+            let results: Vec<Line> = self
+                .fuzzy_matches
+                .iter()
+                .enumerate()
+                .take(10)
+                .map(|(i, (file, _))| {
+                    let style = if i == self.fuzzy_selected {
+                        Style::default().fg(Color::Black).bg(Color::White)
+                    } else {
+                        Style::default().fg(Color::White)
+                    };
+                    Line::from(Span::styled(file.clone(), style))
+                })
+                .collect();
+            let results_paragraph =
+                Paragraph::new(Text::from(results)).wrap(ratatui::widgets::Wrap { trim: true });
             f.render_widget(results_paragraph, overlay_layout[1]);
         }
 
         // Info line (buffer info and viewport info)
         let buffer_info = if let Some(buffer) = self.current_buffer() {
-            format!("Buffer: {} ({}/{})", buffer.name(), self.current_buffer_index + 1, self.buffers.len())
+            format!(
+                "Buffer: {} ({}/{})",
+                buffer.name(),
+                self.current_buffer_index + 1,
+                self.buffers.len()
+            )
         } else {
             "No buffers".to_string()
         };
 
         let viewport_info = if let Some(buffer) = self.current_buffer() {
             if let Some(viewport) = buffer.viewport() {
-                format!(" | Zoom: {:.2}x | Pos: ({:.0}, {:.0})", viewport.zoom, viewport.x, viewport.y)
+                format!(
+                    " | Zoom: {:.2}x | Pos: ({:.0}, {:.0})",
+                    viewport.zoom, viewport.x, viewport.y
+                )
             } else {
                 "".to_string()
             }
@@ -1306,9 +1478,15 @@ impl App {
                         spans.push(Span::styled(" ", Style::default().fg(self.theme.ui_fg)));
                     }
                     if i == index {
-                        spans.push(Span::styled(candidate, Style::default().fg(Color::Black).bg(Color::White)));
+                        spans.push(Span::styled(
+                            candidate,
+                            Style::default().fg(Color::Black).bg(Color::White),
+                        ));
                     } else {
-                        spans.push(Span::styled(candidate, Style::default().fg(self.theme.ui_fg)));
+                        spans.push(Span::styled(
+                            candidate,
+                            Style::default().fg(self.theme.ui_fg),
+                        ));
                     }
                 }
                 spans
@@ -1334,8 +1512,11 @@ impl App {
             Mode::Help => "HELP".to_string(),
             Mode::FuzzyFinder => format!("FUZZY: {}", self.fuzzy_query),
         };
-        let command_line = Paragraph::new(command_text)
-            .style(Style::default().fg(self.theme.ui_fg).bg(self.theme.canvas_bg));
+        let command_line = Paragraph::new(command_text).style(
+            Style::default()
+                .fg(self.theme.ui_fg)
+                .bg(self.theme.canvas_bg),
+        );
         f.render_widget(command_line, chunks[chunk_index]);
     }
 }

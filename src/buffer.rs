@@ -25,7 +25,10 @@ pub enum Buffer {
 
 impl Buffer {
     /// Create a new document buffer
-    pub fn new_document(document: Option<CanvasDocument>, filepath: Option<std::path::PathBuf>) -> Self {
+    pub fn new_document(
+        document: Option<CanvasDocument>,
+        filepath: Option<std::path::PathBuf>,
+    ) -> Self {
         Self::Document {
             document,
             viewport: Viewport::default(),
@@ -34,15 +37,16 @@ impl Buffer {
     }
 
     /// Create a new image buffer
-    pub fn new_image(image_data: image::DynamicImage, filepath: Option<std::path::PathBuf>) -> Self {
+    pub fn new_image(
+        image_data: image::DynamicImage,
+        filepath: Option<std::path::PathBuf>,
+    ) -> Self {
         Self::Image {
             image_data,
             viewport: Viewport::default(),
             filepath,
         }
     }
-
-
 
     /// Create an empty buffer
     pub fn empty() -> Self {
@@ -52,16 +56,14 @@ impl Buffer {
     /// Get the display name for this buffer
     pub fn name(&self) -> String {
         match self {
-            Buffer::Document { filepath, .. } => {
-                filepath.as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "[No Name]".to_string())
-            }
-            Buffer::Image { filepath, .. } => {
-                filepath.as_ref()
-                    .map(|p| p.display().to_string())
-                    .unwrap_or_else(|| "[Image]".to_string())
-            }
+            Buffer::Document { filepath, .. } => filepath
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "[No Name]".to_string()),
+            Buffer::Image { filepath, .. } => filepath
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "[Image]".to_string()),
             Buffer::Empty => "[Empty]".to_string(),
         }
     }
@@ -108,9 +110,18 @@ impl Buffer {
     }
 
     /// Render this buffer to the given area
-    pub fn render(&self, area: Rect, buf: &mut RatatuiBuffer, theme: &Theme, _commands: &crate::commands::CommandRegistry, _keymap: &crate::app::KeyMap) {
+    pub fn render(
+        &self,
+        area: Rect,
+        buf: &mut RatatuiBuffer,
+        theme: &Theme,
+        _commands: &crate::commands::CommandRegistry,
+        _keymap: &crate::app::KeyMap,
+    ) {
         match self {
-            Buffer::Document { document, viewport, .. } => {
+            Buffer::Document {
+                document, viewport, ..
+            } => {
                 if let Some(doc) = document {
                     let canvas_widget = crate::canvas::CanvasWidget {
                         document: doc,
@@ -121,8 +132,10 @@ impl Buffer {
                 } else {
                     // Render empty document message
                     use ratatui::widgets::{Block, Borders, Paragraph};
-                    let empty = Paragraph::new("No document loaded. Press :e <file> to load OCIF or Tldraw files.")
-                        .block(Block::default().borders(Borders::ALL).title("Canvas"));
+                    let empty = Paragraph::new(
+                        "No document loaded. Press :e <file> to load OCIF or Tldraw files.",
+                    )
+                    .block(Block::default().borders(Borders::ALL).title("Canvas"));
                     empty.render(area, buf);
                 }
             }
@@ -136,14 +149,14 @@ impl Buffer {
             }
             Buffer::Empty => {
                 use ratatui::widgets::{Block, Borders, Paragraph};
-                let empty = Paragraph::new("Welcome to OCWG-TUI\n\nUse :e <file> to load a document\nUse :h for help")
-                    .block(Block::default().borders(Borders::ALL).title("Welcome"));
+                let empty = Paragraph::new(
+                    "Welcome to OCWG-TUI\n\nUse :e <file> to load a document\nUse :h for help",
+                )
+                .block(Block::default().borders(Borders::ALL).title("Welcome"));
                 empty.render(area, buf);
             }
         }
     }
-
-
 }
 
 #[cfg(test)]
@@ -156,7 +169,10 @@ mod tests {
         assert_eq!(empty.name(), "[Empty]");
 
         // Test help buffer (created dynamically now)
-        let help = Buffer::new_document(Some(crate::canvas::CanvasDocument::Text("test".to_string())), Some(std::path::PathBuf::from("[Help]")));
+        let help = Buffer::new_document(
+            Some(crate::canvas::CanvasDocument::Text("test".to_string())),
+            Some(std::path::PathBuf::from("[Help]")),
+        );
         assert_eq!(help.name(), "[Help]");
 
         let doc_with_name = Buffer::new_document(None, Some(std::path::PathBuf::from("test.tldr")));
@@ -173,7 +189,10 @@ mod tests {
         assert!(empty.viewport_mut().is_none());
 
         // Help buffers are now document buffers with text content
-        let mut help = Buffer::new_document(Some(crate::canvas::CanvasDocument::Text("help".to_string())), None);
+        let mut help = Buffer::new_document(
+            Some(crate::canvas::CanvasDocument::Text("help".to_string())),
+            None,
+        );
         assert!(help.viewport().is_some());
         assert!(help.viewport_mut().is_some());
 
@@ -201,7 +220,10 @@ mod tests {
         assert!(empty.document().is_none());
 
         // Help buffers now have text documents
-        let help = Buffer::new_document(Some(crate::canvas::CanvasDocument::Text("help".to_string())), None);
+        let help = Buffer::new_document(
+            Some(crate::canvas::CanvasDocument::Text("help".to_string())),
+            None,
+        );
         assert!(help.document().is_some());
 
         let doc = Buffer::new_document(None, None);
