@@ -434,6 +434,19 @@ impl AppCommand for CunmapCommand {
     }
 }
 
+pub struct FuzzyFindCommand;
+impl AppCommand for FuzzyFindCommand {
+    fn name(&self) -> &'static str { "fuzzy" }
+    fn aliases(&self) -> Vec<&'static str> { vec!["fz"] }
+    fn help_text(&self) -> &'static str { "Open fuzzy file finder" }
+    fn execute(&self, _args: &[&str]) -> Box<dyn FnOnce(&mut App) -> bool> {
+        Box::new(|app| {
+            app.enter_fuzzy_finder();
+            false
+        })
+    }
+}
+
 // Command registry
 pub type CommandRegistry = HashMap<String, Box<dyn AppCommand>>;
 
@@ -461,6 +474,7 @@ pub fn create_command_registry() -> CommandRegistry {
         Box::new(VunmapCommand),
         Box::new(IunmapCommand),
         Box::new(CunmapCommand),
+        Box::new(FuzzyFindCommand),
     ];
 
     for cmd in commands {
@@ -492,5 +506,6 @@ pub fn get_all_commands() -> Vec<Box<dyn AppCommand>> {
         Box::new(VunmapCommand),
         Box::new(IunmapCommand),
         Box::new(CunmapCommand),
+        Box::new(FuzzyFindCommand),
     ]
 }

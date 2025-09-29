@@ -21,6 +21,7 @@ pub enum Mode {
     Insert,
     Command(String), // The command being typed
     Help,
+    FuzzyFinder,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -120,6 +121,9 @@ pub enum Command {
     MapKey { mode: Mode, from: KeySequence, to: KeySequence },
     UnmapKey { mode: Mode, key: KeySequence },
     ListMappings(Option<Mode>),
+
+    // Fuzzy finder
+    FuzzyFind,
 }
 
 impl Command {
@@ -150,6 +154,7 @@ impl Command {
             Command::MapKey { .. } => "map_key",
             Command::UnmapKey { .. } => "unmap_key",
             Command::ListMappings(_) => "list_mappings",
+            Command::FuzzyFind => "fuzzy_find",
         }
     }
 
@@ -180,6 +185,7 @@ impl Command {
             Command::MapKey { .. } => "Map a key sequence",
             Command::UnmapKey { .. } => "Unmap a key sequence",
             Command::ListMappings(_) => "List key mappings",
+            Command::FuzzyFind => "Open fuzzy file finder",
         }
     }
 }
@@ -229,6 +235,9 @@ impl KeyMap {
         // Quit (starts command mode with 'q')
         mappings.insert((normal_mode.clone(), KeySequence::simple(KeyCode::Char('q'))), Command::Quit);
 
+        // Fuzzy finder
+        mappings.insert((normal_mode.clone(), KeySequence::ctrl(KeyCode::Char('f'))), Command::FuzzyFind);
+
         Self { mappings }
     }
 
@@ -272,6 +281,11 @@ pub struct App {
     // Tab completion state
     pub completion_candidates: Vec<String>,
     pub completion_index: Option<usize>,
+    // Fuzzy finder state
+    pub fuzzy_query: String,
+    pub fuzzy_files: Vec<String>,
+    pub fuzzy_matches: Vec<(String, i64)>, // (file_path, score)
+    pub fuzzy_selected: usize,
 }
 
 impl App {
@@ -291,6 +305,10 @@ impl App {
             commands: create_command_registry(),
             completion_candidates: Vec::new(),
             completion_index: None,
+            fuzzy_query: String::new(),
+            fuzzy_files: Vec::new(),
+            fuzzy_matches: Vec::new(),
+            fuzzy_selected: 0,
         }
     }
 
@@ -436,11 +454,15 @@ impl App {
                           self.handle_visual_mode(key);
                           false
                       }
-                     Mode::Insert => {
-                          self.handle_insert_mode(key);
-                          false
-                      }
-                     Mode::Command(ref cmd) => self.handle_command_mode(key, cmd.clone()),
+                      Mode::Insert => {
+                           self.handle_insert_mode(key);
+                           false
+                       }
+                      Mode::Command(ref cmd) => self.handle_command_mode(key, cmd.clone()),
+                      Mode::FuzzyFinder => {
+                           self.handle_fuzzy_finder_mode(key);
+                           false
+                       }
                      Mode::Help => {
                           // Any key exits help mode
                           self.mode = Mode::Normal;
@@ -552,6 +574,9 @@ impl App {
                 self.mode = Mode::Command("q".to_string());
                 self.status_message = "".to_string();
             }
+            Command::FuzzyFind => {
+                self.enter_fuzzy_finder();
+            }
             _ => {
                 // Handle other commands that might be added later
             }
@@ -624,6 +649,129 @@ impl App {
                 self.status_message = "Text editing not fully implemented".to_string();
             }
         }
+    }
+
+    fn handle_fuzzy_finder_mode(&mut self, key: crossterm::event::KeyEvent) {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.mode = Mode::Normal;
+                self.status_message = "NORMAL: h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, i insert, : command, q quit".to_string();
+            }
+            KeyCode::Enter => {
+                if !self.fuzzy_matches.is_empty() && self.fuzzy_selected < self.fuzzy_matches.len() {
+                    let selected_file = self.fuzzy_matches[self.fuzzy_selected].0.clone();
+                    self.mode = Mode::Normal;
+                    self.status_message = format!("Selected: {}", selected_file);
+                    // Open the file
+                    let path = std::path::PathBuf::from(&selected_file);
+                    if path.exists() {
+                        match std::fs::read_to_string(&path) {
+                            Ok(content) => {
+                                match serde_json::from_str::<serde_json::Value>(&content) {
+                                    Ok(json) => {
+                                        if json.get("nodes").is_some() {
+                                            // OCIF
+                                            match self.load_ocif_file(path) {
+                                                Ok(_) => self.status_message = format!("Loaded OCIF file '{}'", selected_file),
+                                                Err(e) => self.status_message = format!("Error loading OCIF file: {}", e),
+                                            }
+                                        } else if json.get("records").is_some() || json.get("store").is_some() || json.get("document").is_some() {
+                                            // Tldraw
+                                            match self.load_tldraw_file(path) {
+                                                Ok(_) => self.status_message = format!("Loaded Tldraw file '{}'", selected_file),
+                                                Err(e) => self.status_message = format!("Error loading Tldraw file: {}", e),
+                                            }
+                                        } else {
+                                            self.status_message = format!("Unknown JSON format in '{}'", selected_file);
+                                        }
+                                    }
+                                    Err(_) => {
+                                        self.status_message = format!("File '{}' is not valid JSON", selected_file);
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                self.status_message = format!("Error reading file '{}': {}", selected_file, e);
+                            }
+                        }
+                    } else {
+                        self.status_message = format!("File '{}' not found", selected_file);
+                    }
+                }
+            }
+            KeyCode::Up => {
+                if self.fuzzy_selected > 0 {
+                    self.fuzzy_selected -= 1;
+                }
+            }
+            KeyCode::Down => {
+                if self.fuzzy_selected < self.fuzzy_matches.len().saturating_sub(1) {
+                    self.fuzzy_selected += 1;
+                }
+            }
+            KeyCode::Char(c) => {
+                self.fuzzy_query.push(c);
+                self.update_fuzzy_matches();
+            }
+            KeyCode::Backspace => {
+                self.fuzzy_query.pop();
+                self.update_fuzzy_matches();
+            }
+            _ => {}
+        }
+    }
+
+    pub fn enter_fuzzy_finder(&mut self) {
+        self.mode = Mode::FuzzyFinder;
+        self.fuzzy_query.clear();
+        self.fuzzy_selected = 0;
+        self.populate_fuzzy_files();
+        self.update_fuzzy_matches();
+        self.status_message = "Fuzzy finder: type to search, Enter to select, Esc to cancel".to_string();
+    }
+
+    fn populate_fuzzy_files(&mut self) {
+        self.fuzzy_files.clear();
+        let current_dir = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        self.walk_dir(&current_dir);
+    }
+
+    fn walk_dir(&mut self, dir: &std::path::Path) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if let Ok(file_type) = entry.file_type() {
+                    if file_type.is_file() {
+                        if let Some(path_str) = entry.path().to_str() {
+                            self.fuzzy_files.push(path_str.to_string());
+                        }
+                    } else if file_type.is_dir() {
+                        // Recurse into subdirectories, but limit depth to avoid too many files
+                        self.walk_dir(&entry.path());
+                    }
+                }
+            }
+        }
+    }
+
+    fn update_fuzzy_matches(&mut self) {
+        self.fuzzy_matches.clear();
+        if self.fuzzy_query.is_empty() {
+            // Show all files if no query
+            for file in &self.fuzzy_files {
+                self.fuzzy_matches.push((file.clone(), 0));
+            }
+        } else {
+            use fuzzy_matcher::FuzzyMatcher;
+            let matcher = fuzzy_matcher::skim::SkimMatcherV2::default();
+            for file in &self.fuzzy_files {
+                if let Some(score) = matcher.fuzzy_match(file, &self.fuzzy_query) {
+                    self.fuzzy_matches.push((file.clone(), score));
+                }
+            }
+            // Sort by score descending
+            self.fuzzy_matches.sort_by(|a, b| b.1.cmp(&a.1));
+        }
+        self.fuzzy_selected = 0;
     }
 
     fn handle_command_mode(&mut self, key: crossterm::event::KeyEvent, current_cmd: String) -> bool {
@@ -1077,6 +1225,49 @@ impl App {
             }
         }
 
+        // Fuzzy finder overlay
+        if matches!(self.mode, Mode::FuzzyFinder) {
+            let overlay_area = ratatui::layout::Rect::new(
+                size.width / 4,
+                size.height / 4,
+                size.width / 2,
+                size.height / 2,
+            );
+            let overlay_block = ratatui::widgets::Block::default()
+                .title("Fuzzy File Finder")
+                .borders(ratatui::widgets::Borders::ALL)
+                .border_style(Style::default().fg(Color::White));
+            f.render_widget(&overlay_block, overlay_area);
+
+            let inner_area = overlay_block.inner(overlay_area);
+            let overlay_layout = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([
+                    Constraint::Length(1), // Query input
+                    Constraint::Min(1),    // Results list
+                ])
+                .split(inner_area);
+
+            // Query input
+            let query_text = format!("> {}", self.fuzzy_query);
+            let query_paragraph = Paragraph::new(query_text)
+                .style(Style::default().fg(Color::White).bg(Color::Black));
+            f.render_widget(query_paragraph, overlay_layout[0]);
+
+            // Results list
+            let results: Vec<Line> = self.fuzzy_matches.iter().enumerate().take(10).map(|(i, (file, _))| {
+                let style = if i == self.fuzzy_selected {
+                    Style::default().fg(Color::Black).bg(Color::White)
+                } else {
+                    Style::default().fg(Color::White)
+                };
+                Line::from(Span::styled(file.clone(), style))
+            }).collect();
+            let results_paragraph = Paragraph::new(Text::from(results))
+                .wrap(ratatui::widgets::Wrap { trim: true });
+            f.render_widget(results_paragraph, overlay_layout[1]);
+        }
+
         // Info line (buffer info and viewport info)
         let buffer_info = if let Some(buffer) = self.current_buffer() {
             format!("Buffer: {} ({}/{})", buffer.name(), self.current_buffer_index + 1, self.buffers.len())
@@ -1141,6 +1332,7 @@ impl App {
             Mode::Visual => "VISUAL".to_string(),
             Mode::Insert => "INSERT".to_string(),
             Mode::Help => "HELP".to_string(),
+            Mode::FuzzyFinder => format!("FUZZY: {}", self.fuzzy_query),
         };
         let command_line = Paragraph::new(command_text)
             .style(Style::default().fg(self.theme.ui_fg).bg(self.theme.canvas_bg));
