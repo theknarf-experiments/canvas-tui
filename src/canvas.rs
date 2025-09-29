@@ -1,4 +1,4 @@
-use crate::images::ImageBackend;
+
 use crate::ocif::{Node, OcifDocument, Resource};
 use crate::theme::Theme;
 use crate::tldraw::TldrawSnapshot;
@@ -196,7 +196,6 @@ fn draw_character_vector(ctx: &mut Context, x: f64, y: f64, width: f64, height: 
 pub struct CanvasWidget<'a> {
     pub document: &'a CanvasDocument,
     pub viewport: &'a Viewport,
-    pub image_backend: &'a mut dyn ImageBackend,
     pub theme: &'a Theme,
 }
 
@@ -441,6 +440,7 @@ pub enum CanvasDocument {
     Ocif(OcifDocument),
     Tldraw(TldrawSnapshot),
     Text(String),
+    Image(String), // Image ID (legacy - not used with ratatui-image)
 }
 
 impl CanvasDocument {
@@ -488,6 +488,10 @@ impl CanvasDocument {
                     style: ShapeStyle::default(),
                 }]
             }
+            CanvasDocument::Image(_) => {
+                // Images don't have shapes, they are rendered directly
+                vec![]
+            }
         }
     }
 
@@ -504,46 +508,56 @@ impl CanvasDocument {
             }
             CanvasDocument::Tldraw(_) => HashMap::new(), // Tldraw resources are embedded in records
             CanvasDocument::Text(_) => HashMap::new(), // Text documents have no resources
+            CanvasDocument::Image(_) => HashMap::new(), // Images have no resources
         }
     }
 
     pub fn get_bounds(&self) -> Option<(f64, f64, f64, f64)> {
-        let shapes = self.get_shapes();
-        if shapes.is_empty() {
-            return None;
-        }
+        match self {
+            CanvasDocument::Image(_) => {
+                // For images, return a default viewport that shows the image at reasonable size
+                // This will be overridden by the actual image dimensions when rendering
+                Some((0.0, 0.0, 800.0, 600.0))
+            }
+            _ => {
+                let shapes = self.get_shapes();
+                if shapes.is_empty() {
+                    return None;
+                }
 
-        let mut min_x = f64::INFINITY;
-        let mut min_y = f64::INFINITY;
-        let mut max_x = f64::NEG_INFINITY;
-        let mut max_y = f64::NEG_INFINITY;
+                let mut min_x = f64::INFINITY;
+                let mut min_y = f64::INFINITY;
+                let mut max_x = f64::NEG_INFINITY;
+                let mut max_y = f64::NEG_INFINITY;
 
-        for shape in shapes {
-            match &shape.shape_type {
-                ShapeType::Draw(segments) => {
-                    // For draw shapes, calculate bounds from segments
-                    for segment in segments {
-                        for &(px, py) in segment {
-                            let abs_x = shape.x + px;
-                            let abs_y = shape.y + py;
-                            min_x = min_x.min(abs_x);
-                            min_y = min_y.min(abs_y);
-                            max_x = max_x.max(abs_x);
-                            max_y = max_y.max(abs_y);
+                for shape in shapes {
+                    match &shape.shape_type {
+                        ShapeType::Draw(segments) => {
+                            // For draw shapes, calculate bounds from segments
+                            for segment in segments {
+                                for &(px, py) in segment {
+                                    let abs_x = shape.x + px;
+                                    let abs_y = shape.y + py;
+                                    min_x = min_x.min(abs_x);
+                                    min_y = min_y.min(abs_y);
+                                    max_x = max_x.max(abs_x);
+                                    max_y = max_y.max(abs_y);
+                                }
+                            }
+                        }
+                        _ => {
+                            // For other shapes, use position + size
+                            min_x = min_x.min(shape.x);
+                            min_y = min_y.min(shape.y);
+                            max_x = max_x.max(shape.x + shape.width);
+                            max_y = max_y.max(shape.y + shape.height);
                         }
                     }
                 }
-                _ => {
-                    // For other shapes, use position + size
-                    min_x = min_x.min(shape.x);
-                    min_y = min_y.min(shape.y);
-                    max_x = max_x.max(shape.x + shape.width);
-                    max_y = max_y.max(shape.y + shape.height);
-                }
+
+                Some((min_x, min_y, max_x, max_y))
             }
         }
-
-        Some((min_x, min_y, max_x, max_y))
     }
 
     /// Save the document to a JSON string
@@ -559,6 +573,9 @@ impl CanvasDocument {
                 // For text documents, just return the text as JSON
                 Ok(format!("{{\"text\": {}}}", serde_json::to_string(text)?))
             }
+            CanvasDocument::Image(_) => {
+                Err("Cannot save image documents to JSON".into())
+            }
         }
     }
 
@@ -568,6 +585,7 @@ impl CanvasDocument {
             CanvasDocument::Ocif(_) => "ocif.json",
             CanvasDocument::Tldraw(_) => "tldraw",
             CanvasDocument::Text(_) => "txt",
+            CanvasDocument::Image(_) => "png", // Default to png, could be detected from path
         }
     }
 }

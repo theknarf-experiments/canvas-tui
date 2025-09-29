@@ -1,7 +1,6 @@
 use crate::buffer::Buffer;
 use crate::canvas::CanvasDocument;
 use crate::commands::{create_command_registry, CommandRegistry};
-use crate::images::{detect_image_backend, ImageBackend};
 use crate::theme::Theme;
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use ratatui::backend::Backend;
@@ -259,7 +258,8 @@ impl KeyMap {
 pub struct App {
     pub buffers: Vec<Buffer>,
     pub current_buffer_index: usize,
-    pub image_backend: Box<dyn ImageBackend>,
+    pub picker: ratatui_image::picker::Picker,
+    pub image_protocols: std::collections::HashMap<usize, ratatui_image::protocol::StatefulProtocol>,
     pub status_message: String,
     pub mode: Mode,
     pub selected_shapes: Vec<String>,
@@ -278,7 +278,8 @@ impl App {
         Self {
             buffers: vec![Buffer::empty()],
             current_buffer_index: 0,
-            image_backend: detect_image_backend(),
+            picker: ratatui_image::picker::Picker::from_query_stdio().unwrap_or_else(|_| ratatui_image::picker::Picker::from_fontsize((8, 16))),
+            image_protocols: std::collections::HashMap::new(),
             status_message: "h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, i insert, : command, q quit".to_string(),
             mode: Mode::Normal,
             selected_shapes: Vec::new(),
@@ -337,6 +338,35 @@ impl App {
 
         self.center_viewport_on_content();
         self.status_message = format!("Loaded Tldraw file: {}", path.display());
+        Ok(())
+    }
+
+    pub fn load_image_file(&mut self, path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+        // Load image using the image crate
+        let dyn_img = image::ImageReader::open(&path)?.decode()?;
+
+        // Create protocol using picker (handles resizing, encoding, protocol selection)
+        let protocol = self.picker.new_resize_protocol(dyn_img.clone());
+
+        let new_buffer = Buffer::Image {
+            image_data: dyn_img,
+            filepath: Some(path.clone()),
+        };
+
+        // If we have only one empty buffer, replace it; otherwise push a new one
+        let buffer_index = if self.buffers.len() == 1 && matches!(self.buffers[0], Buffer::Empty) {
+            self.buffers[0] = new_buffer;
+            0
+        } else {
+            self.buffers.push(new_buffer);
+            self.buffers.len() - 1
+        };
+
+        // Store the protocol for this buffer
+        self.image_protocols.insert(buffer_index, protocol);
+        self.current_buffer_index = buffer_index;
+
+        self.status_message = format!("Loaded image file: {}", path.display());
         Ok(())
     }
 
@@ -924,8 +954,13 @@ impl App {
         // Canvas area - render current buffer
         let canvas_area = chunks[0];
         if self.current_buffer_index < self.buffers.len() {
-            if let Some(buffer) = self.buffers.get(self.current_buffer_index) {
-                buffer.render(canvas_area, f.buffer_mut(), &self.theme, self.image_backend.as_mut(), &self.commands, &self.keymap);
+            if let Some(protocol) = self.image_protocols.get_mut(&self.current_buffer_index) {
+                // Use stateful rendering for images
+                let image = ratatui_image::StatefulImage::default();
+                f.render_stateful_widget(image, canvas_area, protocol);
+            } else if let Some(buffer) = self.buffers.get(self.current_buffer_index) {
+                // Use regular rendering for other buffer types
+                buffer.render(canvas_area, f.buffer_mut(), &self.theme, &self.commands, &self.keymap);
             }
         }
 

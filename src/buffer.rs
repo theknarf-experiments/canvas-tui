@@ -1,5 +1,4 @@
 use crate::canvas::{CanvasDocument, Viewport};
-use crate::images::ImageBackend;
 use crate::theme::Theme;
 use ratatui::buffer::Buffer as RatatuiBuffer;
 use ratatui::layout::Rect;
@@ -12,6 +11,11 @@ pub enum Buffer {
     Document {
         document: Option<CanvasDocument>,
         viewport: Viewport,
+        filepath: Option<std::path::PathBuf>,
+    },
+    /// An image buffer showing an image
+    Image {
+        image_data: image::DynamicImage,
         filepath: Option<std::path::PathBuf>,
     },
     /// An empty buffer when no document is loaded
@@ -43,6 +47,11 @@ impl Buffer {
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "[No Name]".to_string())
             }
+            Buffer::Image { filepath, .. } => {
+                filepath.as_ref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "[Image]".to_string())
+            }
             Buffer::Empty => "[Empty]".to_string(),
         }
     }
@@ -51,6 +60,7 @@ impl Buffer {
     pub fn filepath(&self) -> Option<&std::path::PathBuf> {
         match self {
             Buffer::Document { filepath, .. } => filepath.as_ref(),
+            Buffer::Image { filepath, .. } => filepath.as_ref(),
             _ => None,
         }
     }
@@ -59,6 +69,7 @@ impl Buffer {
     pub fn viewport(&self) -> Option<&Viewport> {
         match self {
             Buffer::Document { viewport, .. } => Some(viewport),
+            Buffer::Image { .. } => None, // Images don't have viewports
             _ => None,
         }
     }
@@ -67,6 +78,7 @@ impl Buffer {
     pub fn viewport_mut(&mut self) -> Option<&mut Viewport> {
         match self {
             Buffer::Document { viewport, .. } => Some(viewport),
+            Buffer::Image { .. } => None, // Images don't have viewports
             _ => None,
         }
     }
@@ -75,6 +87,7 @@ impl Buffer {
     pub fn document(&self) -> Option<&CanvasDocument> {
         match self {
             Buffer::Document { document, .. } => document.as_ref(),
+            Buffer::Image { .. } => None, // Images don't have documents
             _ => None,
         }
     }
@@ -85,14 +98,13 @@ impl Buffer {
     }
 
     /// Render this buffer to the given area
-    pub fn render(&self, area: Rect, buf: &mut RatatuiBuffer, theme: &Theme, image_backend: &mut dyn ImageBackend, _commands: &crate::commands::CommandRegistry, _keymap: &crate::app::KeyMap) {
+    pub fn render(&self, area: Rect, buf: &mut RatatuiBuffer, theme: &Theme, _commands: &crate::commands::CommandRegistry, _keymap: &crate::app::KeyMap) {
         match self {
             Buffer::Document { document, viewport, .. } => {
                 if let Some(doc) = document {
                     let canvas_widget = crate::canvas::CanvasWidget {
                         document: doc,
                         viewport: viewport,
-                        image_backend,
                         theme,
                     };
                     canvas_widget.render(area, buf);
@@ -103,6 +115,14 @@ impl Buffer {
                         .block(Block::default().borders(Borders::ALL).title("Canvas"));
                     empty.render(area, buf);
                 }
+            }
+            Buffer::Image { .. } => {
+                // Image rendering is handled in the app's UI method with stateful widgets
+                // This case should not be reached, but provide a fallback
+                use ratatui::widgets::{Block, Borders, Paragraph};
+                let placeholder = Paragraph::new("Image loaded - rendering via ratatui-image")
+                    .block(Block::default().borders(Borders::ALL).title("Image"));
+                placeholder.render(area, buf);
             }
             Buffer::Empty => {
                 use ratatui::widgets::{Block, Borders, Paragraph};
