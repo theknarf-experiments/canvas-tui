@@ -2,6 +2,7 @@ use crate::buffer::Buffer;
 use crate::canvas::CanvasDocument;
 use crate::commands::{create_command_registry, CommandRegistry};
 use crate::theme::Theme;
+use image::GenericImageView;
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use ratatui::backend::Backend;
 use ratatui::layout::{Constraint, Direction, Layout};
@@ -348,10 +349,7 @@ impl App {
         // Create protocol using picker (handles resizing, encoding, protocol selection)
         let protocol = self.picker.new_resize_protocol(dyn_img.clone());
 
-        let new_buffer = Buffer::Image {
-            image_data: dyn_img,
-            filepath: Some(path.clone()),
-        };
+        let new_buffer = Buffer::new_image(dyn_img, Some(path.clone()));
 
         // If we have only one empty buffer, replace it; otherwise push a new one
         let buffer_index = if self.buffers.len() == 1 && matches!(self.buffers[0], Buffer::Empty) {
@@ -370,34 +368,67 @@ impl App {
         Ok(())
     }
 
+    /// Update the image protocol for a buffer when viewport changes
+    pub fn update_image_protocol(&mut self, buffer_index: usize) {
+        if let Some(Buffer::Image { image_data, .. }) = self.buffers.get(buffer_index) {
+            // For now, just recreate the protocol
+            // The zoom effect will be handled by adjusting the render area
+            let protocol = self.picker.new_resize_protocol(image_data.clone());
+            self.image_protocols.insert(buffer_index, protocol);
+        }
+    }
+
     pub fn center_viewport_on_content(&mut self) {
         if let Some(buffer) = self.buffers.get_mut(self.current_buffer_index) {
-            if let Some(document) = buffer.document() {
-                if let Some((min_x, min_y, max_x, max_y)) = document.get_bounds() {
-                    if let Some(viewport) = buffer.viewport_mut() {
-                        let center_x = (min_x + max_x) / 2.0;
-                        let center_y = (min_y + max_y) / 2.0;
-                        let content_width = max_x - min_x;
-                        let content_height = max_y - min_y;
+            match buffer {
+                Buffer::Document { document, viewport, .. } => {
+                    if let Some(document) = document {
+                        if let Some((min_x, min_y, max_x, max_y)) = document.get_bounds() {
+                            let center_x = (min_x + max_x) / 2.0;
+                            let center_y = (min_y + max_y) / 2.0;
+                            let content_width = max_x - min_x;
+                            let content_height = max_y - min_y;
 
-                        // Calculate zoom to fit content in viewport, but don't zoom out too much
-                        let zoom_x = viewport.width as f64 / content_width;
-                        let zoom_y = viewport.height as f64 / content_height;
-                        let fit_zoom = zoom_x.min(zoom_y);
+                            // Calculate zoom to fit content in viewport, but don't zoom out too much
+                            let zoom_x = viewport.width as f64 / content_width;
+                            let zoom_y = viewport.height as f64 / content_height;
+                            let fit_zoom = zoom_x.min(zoom_y);
 
-                        // For complex documents, use a minimum zoom level to show more detail
-                        // If content is very spread out, use at least 0.02 zoom, otherwise fit it
-                        let zoom = if fit_zoom < 0.02 {
-                            0.02  // Minimum zoom to show some detail
-                        } else {
-                            fit_zoom.min(1.0)  // Don't zoom in more than 1:1
-                        };
+                            // For complex documents, use a minimum zoom level to show more detail
+                            // If content is very spread out, use at least 0.02 zoom, otherwise fit it
+                            let zoom = if fit_zoom < 0.02 {
+                                0.02  // Minimum zoom to show some detail
+                            } else {
+                                fit_zoom.min(1.0)  // Don't zoom in more than 1:1
+                            };
 
-                        viewport.x = center_x - (viewport.width as f64 / 2.0) / zoom;
-                        viewport.y = center_y - (viewport.height as f64 / 2.0) / zoom;
-                        viewport.zoom = zoom;
+                            viewport.x = center_x - (viewport.width as f64 / 2.0) / zoom;
+                            viewport.y = center_y - (viewport.height as f64 / 2.0) / zoom;
+                            viewport.zoom = zoom;
+                        }
                     }
                 }
+                Buffer::Image { image_data, viewport, .. } => {
+                    // For images, center the viewport and set zoom to fit the image
+                    let (img_width, img_height) = image_data.dimensions();
+
+                    // Calculate zoom to fit image in viewport
+                    let zoom_x = viewport.width as f64 / img_width as f64;
+                    let zoom_y = viewport.height as f64 / img_height as f64;
+                    let fit_zoom = zoom_x.min(zoom_y);
+
+                    // Use the fit zoom, but don't zoom in more than 1:1 for images
+                    let zoom = fit_zoom.min(1.0);
+
+                    // Center the image
+                    viewport.x = 0.0;
+                    viewport.y = 0.0;
+                    viewport.zoom = zoom;
+
+                    // Update the protocol with the new zoom
+                    self.update_image_protocol(self.current_buffer_index);
+                }
+                _ => {}
             }
         }
     }
@@ -470,21 +501,25 @@ impl App {
             Command::ZoomIn => {
                 if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
                     viewport.zoom *= 1.2;
+                    self.update_image_protocol(self.current_buffer_index);
                 }
             }
             Command::ZoomInFine => {
                 if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
                     viewport.zoom *= 1.1;
+                    self.update_image_protocol(self.current_buffer_index);
                 }
             }
             Command::ZoomOut => {
                 if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
                     viewport.zoom /= 1.2;
+                    self.update_image_protocol(self.current_buffer_index);
                 }
             }
             Command::ZoomOutFine => {
                 if let Some(viewport) = self.current_buffer_mut().and_then(|b| b.viewport_mut()) {
                     viewport.zoom /= 1.1;
+                    self.update_image_protocol(self.current_buffer_index);
                 }
             }
             Command::CenterViewport => {
@@ -952,9 +987,31 @@ impl App {
             .split(size);
 
         // Canvas area - render current buffer
-        let canvas_area = chunks[0];
+        let mut canvas_area = chunks[0];
         if self.current_buffer_index < self.buffers.len() {
             if let Some(protocol) = self.image_protocols.get_mut(&self.current_buffer_index) {
+                // For image buffers, adjust the area based on zoom and pan
+                if let Some(Buffer::Image { viewport, .. }) = self.buffers.get(self.current_buffer_index) {
+                    // Adjust area size based on zoom
+                    // zoom > 1: larger area (show more detail)
+                    // zoom < 1: smaller area (show overview)
+                    let zoom_factor = viewport.zoom;
+                    let base_width = canvas_area.width as f64;
+                    let base_height = canvas_area.height as f64;
+
+                    let new_width = (base_width * zoom_factor) as u16;
+                    let new_height = (base_height * zoom_factor) as u16;
+
+                    // Apply pan offset (scale pan by zoom factor for consistent movement)
+                    let pan_x = (viewport.x * zoom_factor) as i16;
+                    let pan_y = (viewport.y * zoom_factor) as i16;
+
+                    let new_x = (canvas_area.x as i16 + pan_x).max(0) as u16;
+                    let new_y = (canvas_area.y as i16 + pan_y).max(0) as u16;
+
+                    canvas_area = ratatui::layout::Rect::new(new_x, new_y, new_width, new_height);
+                }
+
                 // Use stateful rendering for images
                 let image = ratatui_image::StatefulImage::default();
                 f.render_stateful_widget(image, canvas_area, protocol);

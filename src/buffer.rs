@@ -16,6 +16,7 @@ pub enum Buffer {
     /// An image buffer showing an image
     Image {
         image_data: image::DynamicImage,
+        viewport: Viewport,
         filepath: Option<std::path::PathBuf>,
     },
     /// An empty buffer when no document is loaded
@@ -27,6 +28,15 @@ impl Buffer {
     pub fn new_document(document: Option<CanvasDocument>, filepath: Option<std::path::PathBuf>) -> Self {
         Self::Document {
             document,
+            viewport: Viewport::default(),
+            filepath,
+        }
+    }
+
+    /// Create a new image buffer
+    pub fn new_image(image_data: image::DynamicImage, filepath: Option<std::path::PathBuf>) -> Self {
+        Self::Image {
+            image_data,
             viewport: Viewport::default(),
             filepath,
         }
@@ -69,7 +79,7 @@ impl Buffer {
     pub fn viewport(&self) -> Option<&Viewport> {
         match self {
             Buffer::Document { viewport, .. } => Some(viewport),
-            Buffer::Image { .. } => None, // Images don't have viewports
+            Buffer::Image { viewport, .. } => Some(viewport),
             _ => None,
         }
     }
@@ -78,7 +88,7 @@ impl Buffer {
     pub fn viewport_mut(&mut self) -> Option<&mut Viewport> {
         match self {
             Buffer::Document { viewport, .. } => Some(viewport),
-            Buffer::Image { .. } => None, // Images don't have viewports
+            Buffer::Image { viewport, .. } => Some(viewport),
             _ => None,
         }
     }
