@@ -2,7 +2,7 @@ use crate::buffer::Buffer;
 use crate::canvas::CanvasDocument;
 use crate::commands::{create_command_registry, CommandRegistry};
 use crate::theme::Theme;
-use image::GenericImageView;
+use image::{GenericImageView, imageops};
 use crossterm::event::{self, Event, KeyCode, KeyModifiers};
 use ratatui::backend::Backend;
 use ratatui::layout::{Constraint, Direction, Layout};
@@ -972,7 +972,7 @@ impl App {
             .split(size);
 
         // Canvas area - render current buffer
-        let mut canvas_area = chunks[0];
+        let canvas_area = chunks[0];
         if self.current_buffer_index < self.buffers.len() {
             if let Some(Buffer::Image { image_data, viewport, .. }) = self.buffers.get(self.current_buffer_index) {
                 // For image buffers, handle zoom and pan properly
@@ -987,23 +987,89 @@ impl App {
                     image_data.clone()
                 };
 
-                // Create protocol with resized image
-                let protocol = self.picker.new_resize_protocol(resized_image);
-                self.image_protocols.insert(self.current_buffer_index, protocol);
+                // Calculate pan offset in pixels (viewport coordinates scaled by zoom)
+                let pan_x = (viewport.x * viewport.zoom) as f64;
+                let pan_y = (viewport.y * viewport.zoom) as f64;
 
-                // Apply pan offset without clamping to allow clipping
-                let pan_x = viewport.x as i16;
-                let pan_y = viewport.y as i16;
+                // Handle cropping when image moves outside bounds (left or top)
+                let needs_cropping = pan_x < 0.0 || pan_y < 0.0;
 
-                let new_x = canvas_area.x as i16 + pan_x;
-                let new_y = canvas_area.y as i16 + pan_y;
+                let (_final_image, final_area) = if needs_cropping {
+                    let img_width = resized_image.width();
+                    let img_height = resized_image.height();
 
-                canvas_area = ratatui::layout::Rect::new(new_x as u16, new_y as u16, canvas_area.width, canvas_area.height);
+                    // Calculate crop amounts for left and top
+                    let left_crop = if pan_x < 0.0 { (-pan_x) as u32 } else { 0 };
+                    let top_crop = if pan_y < 0.0 { (-pan_y) as u32 } else { 0 };
+
+                    // Ensure we don't crop more than available
+                    let safe_left_crop = left_crop.min(img_width);
+                    let safe_top_crop = top_crop.min(img_height);
+
+                    let crop_width = img_width.saturating_sub(safe_left_crop);
+                    let crop_height = img_height.saturating_sub(safe_top_crop);
+
+                    let pan_x_i16 = pan_x as i16;
+                    let pan_y_i16 = pan_y as i16;
+
+                    if crop_width > 0 && crop_height > 0 {
+                        // Crop the image from left and/or top
+                        let cropped = imageops::crop_imm(&resized_image, safe_left_crop, safe_top_crop, crop_width, crop_height).to_image();
+                        let cropped_image = image::DynamicImage::ImageRgba8(cropped);
+
+                        // Create protocol with cropped image
+                        let protocol = self.picker.new_resize_protocol(cropped_image);
+                        self.image_protocols.insert(self.current_buffer_index, protocol);
+
+                        // Place with proper pan offset (accounting for cropped negative pan)
+                        let final_x = canvas_area.x as i16 + pan_x_i16.max(0);
+                        let final_y = canvas_area.y as i16 + pan_y_i16.max(0);
+                        let final_area = ratatui::layout::Rect::new(
+                            final_x as u16,
+                            final_y as u16,
+                            canvas_area.width,
+                            canvas_area.height,
+                        );
+
+                        (true, final_area)
+                    } else {
+                        // No valid cropping possible, fall back to original
+                        let protocol = self.picker.new_resize_protocol(resized_image);
+                        self.image_protocols.insert(self.current_buffer_index, protocol);
+
+                        // Place with proper pan offset
+                        let final_x = canvas_area.x as i16 + pan_x_i16.max(0);
+                        let final_y = canvas_area.y as i16 + pan_y_i16.max(0);
+                        let final_area = ratatui::layout::Rect::new(
+                            final_x as u16,
+                            final_y as u16,
+                            canvas_area.width,
+                            canvas_area.height,
+                        );
+
+                        (true, final_area)
+                    }
+                } else {
+                    // No cropping needed, use original pan logic
+                    let protocol = self.picker.new_resize_protocol(resized_image);
+                    self.image_protocols.insert(self.current_buffer_index, protocol);
+
+                    // Apply pan offset - this causes the image to disappear when moved out of bounds
+                    let pan_x_i16 = pan_x as i16;
+                    let pan_y_i16 = pan_y as i16;
+
+                    let new_x = canvas_area.x as i16 + pan_x_i16;
+                    let new_y = canvas_area.y as i16 + pan_y_i16;
+
+                    let final_area = ratatui::layout::Rect::new(new_x as u16, new_y as u16, canvas_area.width, canvas_area.height);
+
+                    (false, final_area)
+                };
 
                 // Use stateful rendering for images
                 let image = ratatui_image::StatefulImage::default();
                 if let Some(protocol) = self.image_protocols.get_mut(&self.current_buffer_index) {
-                    f.render_stateful_widget(image, canvas_area, protocol);
+                    f.render_stateful_widget(image, final_area, protocol);
                 }
             } else if let Some(buffer) = self.buffers.get(self.current_buffer_index) {
                 // Use regular rendering for other buffer types
