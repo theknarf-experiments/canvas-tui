@@ -85,6 +85,109 @@ impl rusttype::OutlineBuilder for SimpleOutlineBuilder {
     }
 }
 
+/// Fill a character using scanline fill on outline
+fn fill_glyph(
+    commands: &[OutlineCommand],
+    fill_color: Color,
+    x: f64,
+    y: f64,
+    height: f64,
+    rotation: f64,
+    ctx: &mut Context,
+) {
+    // Build edges from commands
+    let mut edges = Vec::new();
+    let mut current_point = (0.0, 0.0);
+    let mut start_point = (0.0, 0.0);
+
+    for command in commands {
+        match command {
+            OutlineCommand::MoveTo(px, py) => {
+                current_point = (*px as f64, *py as f64);
+                start_point = current_point;
+            }
+            OutlineCommand::LineTo(px, py) => {
+                let end = (*px as f64, *py as f64);
+                edges.push((current_point, end));
+                current_point = end;
+            }
+            OutlineCommand::Close => {
+                if current_point != start_point {
+                    edges.push((current_point, start_point));
+                }
+                current_point = start_point;
+            }
+            OutlineCommand::QuadTo(cx, cy, px, py) => {
+                // Approximate quadratic with line
+                let end = (*px as f64, *py as f64);
+                edges.push((current_point, end));
+                current_point = end;
+            }
+            OutlineCommand::CubicTo(c1x, c1y, c2x, c2y, px, py) => {
+                // Approximate cubic with line
+                let end = (*px as f64, *py as f64);
+                edges.push((current_point, end));
+                current_point = end;
+            }
+        }
+    }
+
+    // Find bounding box
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for (p1, p2) in &edges {
+        min_y = min_y.min(p1.1).min(p2.1);
+        max_y = max_y.max(p1.1).max(p2.1);
+    }
+
+    if edges.is_empty() || min_y >= max_y {
+        return;
+    }
+
+    let cos_r = rotation.cos();
+    let sin_r = rotation.sin();
+
+    // Scanline fill
+    let mut y_scan = min_y;
+    while y_scan <= max_y {
+        let mut intersections = Vec::new();
+        for (p1, p2) in &edges {
+            if (p1.1 <= y_scan && p2.1 > y_scan) || (p2.1 <= y_scan && p1.1 > y_scan) {
+                let t = (y_scan - p1.1) / (p2.1 - p1.1);
+                let ix = p1.0 + t * (p2.0 - p1.0);
+                intersections.push(ix);
+            }
+        }
+        intersections.sort_by(|a, b| a.partial_cmp(b).unwrap());
+
+        for i in (0..intersections.len()).step_by(2) {
+            if i + 1 < intersections.len() {
+                let x1 = intersections[i];
+                let x2 = intersections[i + 1];
+                // Rotate the line endpoints
+                let rot_x1 = x1 * cos_r - y_scan * sin_r;
+                let rot_y1 = x1 * sin_r + y_scan * cos_r;
+                let rot_x2 = x2 * cos_r - y_scan * sin_r;
+                let rot_y2 = x2 * sin_r + y_scan * cos_r;
+                // Position and flip Y
+                let final_x1 = x + rot_x1;
+                let final_y1 = y + height - rot_y1;
+                let final_x2 = x + rot_x2;
+                let final_y2 = y + height - rot_y2;
+                let line = Line {
+                    x1: final_x1,
+                    y1: final_y1,
+                    x2: final_x2,
+                    y2: final_y2,
+                    color: fill_color,
+                };
+                ctx.draw(&line);
+            }
+        }
+        y_scan += 1.0;
+    }
+}
+
 /// Draw a character using font outlines
 fn draw_character_vector(
     ctx: &mut Context,
@@ -94,6 +197,7 @@ fn draw_character_vector(
     height: f64,
     ch: char,
     color: Color,
+    fill_color: Option<Color>,
     rotation: f64,
 ) {
     // Use rusttype to get glyph outline - scale based on consistent font size
@@ -103,7 +207,14 @@ fn draw_character_vector(
     let mut builder = SimpleOutlineBuilder {
         commands: Vec::new(),
     };
-    if glyph.build_outline(&mut builder) {
+    let has_outline = glyph.build_outline(&mut builder);
+
+    // Fill the glyph if fill_color is provided
+    if let Some(fill) = fill_color {
+        fill_glyph(&builder.commands, fill, x, y, height, rotation, ctx);
+    }
+
+    if has_outline {
         let mut current_x = 0.0;
         let mut current_y = 0.0;
         let mut start_x = 0.0;
@@ -386,22 +497,28 @@ impl<'a> CanvasWidget<'a> {
                         let final_x = x + rotated_x;
                         let final_y = y - rotated_y; // Flip Y for proper rotation
 
-                        // Draw character if not space
-                        if ch != ' ' {
-                            // Use consistent dimensions for all characters - bounds are just for reference
-                            let glyph_width = *size; // Use font size as width reference
-                            let glyph_height = *size; // Use font size as height reference
-                            draw_character_vector(
-                                ctx,
-                                final_x,
-                                final_y,
-                                glyph_width,
-                                glyph_height,
-                                ch,
-                                text_color,
-                                *rotation_rad,
-                            );
-                        }
+                         // Draw character if not space
+                         if ch != ' ' {
+                             // Use consistent dimensions for all characters - bounds are just for reference
+                             let glyph_width = *size; // Use font size as width reference
+                             let glyph_height = *size; // Use font size as height reference
+                             let fill_color_opt = if shape.style.fill_color_name.as_ref().map(|s| s.as_str()) == Some("none") {
+                                 None
+                             } else {
+                                 Some(shape.style.fill_color(theme).unwrap_or(text_color))
+                             };
+                             draw_character_vector(
+                                 ctx,
+                                 final_x,
+                                 final_y,
+                                 glyph_width,
+                                 glyph_height,
+                                 ch,
+                                 text_color,
+                                 fill_color_opt,
+                                 *rotation_rad,
+                             );
+                         }
 
                         // Advance cursor by glyph width (plus kerning if available)
                         cursor_x += h_metrics.advance_width as f64;
