@@ -167,14 +167,16 @@ impl<'a> CanvasWidget<'a> {
     ) -> (i16, i16) {
         // Canvas uses a coordinate system where Y increases upward
         // Screen uses a coordinate system where Y increases downward
+        // The Canvas widget displays y_bounds[0] at the bottom and y_bounds[1] at the top
 
-        // Calculate position relative to viewport
-        let rel_x = (canvas_x - self.viewport.x) * self.viewport.zoom;
-        let rel_y = (-canvas_y - self.viewport.y) * self.viewport.zoom;
+        // Calculate X: straightforward left-to-right mapping
+        let screen_x = area.x as f64 + (canvas_x - self.viewport.x) * self.viewport.zoom;
 
-        // Convert to screen coordinates
-        let screen_x = area.x as f64 + rel_x;
-        let screen_y = area.y as f64 + rel_y;
+        // Calculate Y: need to flip because canvas Y increases upward but screen Y increases downward
+        // A point at canvas_y = viewport.y should appear at the bottom of the screen area
+        // A point at canvas_y = viewport.y + height should appear at the top
+        let screen_y = area.y as f64 + area.height as f64
+                       - (canvas_y - self.viewport.y) * self.viewport.zoom;
 
         (screen_x as i16, screen_y as i16)
     }
@@ -892,14 +894,25 @@ impl CanvasShape {
             }
         }
 
+        // Extract assetId for image shapes
+        let resource_id = if record.type_.as_deref() == Some("image") {
+            props.get("assetId").and_then(|v| v.as_str()).map(|s| s.to_string())
+        } else {
+            None
+        };
+
+        // For images, keep the dimensions as-is from tldraw
+        // The image rendering will handle the scaling
+        let (final_width, final_height) = (width, height);
+
         let shape = Self {
             id: record.id.clone(),
             x,
             y,
-            width,
-            height,
+            width: final_width,
+            height: final_height,
             shape_type,
-            resource_id: None, // Tldraw embeds resources differently
+            resource_id,
             style,
         };
 

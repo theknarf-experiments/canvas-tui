@@ -546,32 +546,76 @@ impl App {
         // Get the resource from the current document
         if let Some(buffer) = self.current_buffer() {
             if let Some(doc) = buffer.document() {
-                let resources = doc.get_resources();
-                if let Some(resource) = resources.get(resource_id) {
-                    // Try to load from first representation
-                    if let Some(repr) = resource.representations.first() {
-                        let img = if let Some(location) = &repr.location {
-                            // Load from file path
-                            image::ImageReader::open(location)?.decode()?
-                        } else if let Some(content) = &repr.content {
-                            // Decode from base64 inline content
-                            use base64::Engine;
-                            let bytes = base64::engine::general_purpose::STANDARD.decode(content)?;
-                            image::load_from_memory(&bytes)?
-                        } else {
-                            return Err("Resource has no location or content".into());
-                        };
+                match doc {
+                    crate::canvas::CanvasDocument::Tldraw(snapshot) => {
+                        // Handle tldraw assets
+                        let assets = snapshot.assets();
+                        if let Some(asset) = assets.iter().find(|a| a.id == resource_id) {
+                            // Extract image data from asset properties
+                            if let Some(props) = asset.properties.get("props").and_then(|v| v.as_object()) {
+                                if let Some(src) = props.get("src").and_then(|v| v.as_str()) {
+                                    // Parse data URL (e.g., "data:image/png;base64,...")
+                                    let img = if src.starts_with("data:") {
+                                        // Extract base64 part after comma
+                                        if let Some(comma_pos) = src.find(',') {
+                                            let base64_data = &src[comma_pos + 1..];
+                                            use base64::Engine;
+                                            let bytes = base64::engine::general_purpose::STANDARD
+                                                .decode(base64_data)?;
+                                            image::load_from_memory(&bytes)?
+                                        } else {
+                                            return Err("Invalid data URL format".into());
+                                        }
+                                    } else {
+                                        // URL to external image
+                                        return Err("External image URLs not supported yet".into());
+                                    };
 
-                        // Cache the image
-                        self.resource_image_cache
-                            .insert(resource_id.to_string(), img.clone());
+                                    // Cache the image
+                                    self.resource_image_cache
+                                        .insert(resource_id.to_string(), img.clone());
 
-                        // Create and cache protocol
-                        let protocol = self.picker.new_resize_protocol(img);
-                        self.resource_protocols
-                            .insert(resource_id.to_string(), protocol);
+                                    // Create and cache protocol
+                                    let protocol = self.picker.new_resize_protocol(img);
+                                    self.resource_protocols
+                                        .insert(resource_id.to_string(), protocol);
 
-                        return Ok(());
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        // Handle OCIF resources
+                        let resources = doc.get_resources();
+                        if let Some(resource) = resources.get(resource_id) {
+                            // Try to load from first representation
+                            if let Some(repr) = resource.representations.first() {
+                                let img = if let Some(location) = &repr.location {
+                                    // Load from file path
+                                    image::ImageReader::open(location)?.decode()?
+                                } else if let Some(content) = &repr.content {
+                                    // Decode from base64 inline content
+                                    use base64::Engine;
+                                    let bytes =
+                                        base64::engine::general_purpose::STANDARD.decode(content)?;
+                                    image::load_from_memory(&bytes)?
+                                } else {
+                                    return Err("Resource has no location or content".into());
+                                };
+
+                                // Cache the image
+                                self.resource_image_cache
+                                    .insert(resource_id.to_string(), img.clone());
+
+                                // Create and cache protocol
+                                let protocol = self.picker.new_resize_protocol(img);
+                                self.resource_protocols
+                                    .insert(resource_id.to_string(), protocol);
+
+                                return Ok(());
+                            }
+                        }
                     }
                 }
             }
@@ -1422,19 +1466,127 @@ impl App {
 
                 // Render images embedded in canvas documents
                 let image_placements = buffer.get_image_placements(canvas_area);
-                for (placement, screen_rect) in image_placements {
-                    // Load the image resource if not already cached
-                    if let Err(e) = self.load_resource_image(&placement.resource_id) {
-                        // Log error but continue rendering other images
-                        eprintln!("Failed to load resource {}: {}", placement.resource_id, e);
-                        continue;
-                    }
 
-                    // Render the image at its calculated position
-                    let image_widget = ratatui_image::StatefulImage::default();
-                    if let Some(protocol) = self.resource_protocols.get_mut(&placement.resource_id)
-                    {
-                        f.render_stateful_widget(image_widget, screen_rect, protocol);
+                // Extract viewport before the loop to avoid borrow checker issues
+                let viewport_state = if let Some(Buffer::Document { viewport, .. }) =
+                    self.buffers.get(self.current_buffer_index)
+                {
+                    Some((viewport.x, viewport.y, viewport.zoom))
+                } else {
+                    None
+                };
+
+                if let Some((vp_x, vp_y, vp_zoom)) = viewport_state {
+                    for (placement, _) in image_placements {
+                        // Load the original image if not cached
+                        if let Err(e) = self.load_resource_image(&placement.resource_id) {
+                            eprintln!("Failed to load resource {}: {}", placement.resource_id, e);
+                            continue;
+                        }
+
+                        // Get the original image
+                        let Some(original_image) = self.resource_image_cache.get(&placement.resource_id).cloned() else {
+                            continue;
+                        };
+
+                        // Viewport-specific cache key - includes zoom and pan
+                        let viewport_key = format!("{}:{}:{}:{}",
+                            placement.resource_id, vp_x, vp_y, vp_zoom);
+
+                        // Check if we need to recreate the protocol
+                        let needs_update = !self.resource_protocols.contains_key(&viewport_key);
+
+                        if needs_update {
+                            // Resize image based on zoom (same as standalone images)
+                            let resized_image = if (vp_zoom - 1.0).abs() > 0.01 {
+                                let scale = vp_zoom;
+                                let new_width = ((original_image.width() as f64 * scale).max(1.0) as u32).min(10000);
+                                let new_height = ((original_image.height() as f64 * scale).max(1.0) as u32).min(10000);
+                                let resized = image::imageops::resize(
+                                    &original_image,
+                                    new_width,
+                                    new_height,
+                                    image::imageops::FilterType::Lanczos3,
+                                );
+                                image::DynamicImage::from(resized)
+                            } else {
+                                original_image.clone()
+                            };
+
+                            // Calculate pan offset in pixels (viewport coordinates scaled by zoom)
+                            let pan_x = (placement.canvas_x - vp_x) * vp_zoom;
+                            let pan_y = (placement.canvas_y - vp_y) * vp_zoom;
+
+                            // Handle cropping when image is outside bounds
+                            let needs_cropping = pan_x < 0.0 || pan_y < 0.0;
+
+                            let final_image = if needs_cropping {
+                                let img_width = resized_image.width();
+                                let img_height = resized_image.height();
+
+                                let left_crop = if pan_x < 0.0 { (-pan_x) as u32 } else { 0 };
+                                let top_crop = if pan_y < 0.0 { (-pan_y) as u32 } else { 0 };
+
+                                let safe_left_crop = left_crop.min(img_width);
+                                let safe_top_crop = top_crop.min(img_height);
+
+                                let crop_width = img_width.saturating_sub(safe_left_crop);
+                                let crop_height = img_height.saturating_sub(safe_top_crop);
+
+                                if crop_width > 0 && crop_height > 0 {
+                                    let cropped = image::imageops::crop_imm(
+                                        &resized_image,
+                                        safe_left_crop,
+                                        safe_top_crop,
+                                        crop_width,
+                                        crop_height,
+                                    )
+                                    .to_image();
+                                    image::DynamicImage::ImageRgba8(cropped)
+                                } else {
+                                    resized_image
+                                }
+                            } else {
+                                resized_image
+                            };
+
+                            // Create protocol with processed image
+                            let protocol = self.picker.new_resize_protocol(final_image);
+                            self.resource_protocols.insert(viewport_key.clone(), protocol);
+                        }
+
+                        // Calculate screen position
+                        let screen_x = canvas_area.x as f64 + (placement.canvas_x - vp_x) * vp_zoom;
+                        let screen_y = canvas_area.y as f64 + (placement.canvas_y - vp_y) * vp_zoom;
+
+                        // Adjust for cropping offset
+                        let pan_x = (placement.canvas_x - vp_x) * vp_zoom;
+                        let pan_y = (placement.canvas_y - vp_y) * vp_zoom;
+
+                        let final_x = if pan_x < 0.0 {
+                            canvas_area.x as f64
+                        } else {
+                            screen_x
+                        };
+
+                        let final_y = if pan_y < 0.0 {
+                            canvas_area.y as f64
+                        } else {
+                            screen_y
+                        };
+
+                        let final_rect = ratatui::layout::Rect::new(
+                            final_x.max(0.0) as u16,
+                            final_y.max(0.0) as u16,
+                            canvas_area.width,
+                            canvas_area.height,
+                        );
+
+                        // Render with the viewport-specific protocol
+                        let image_widget = ratatui_image::StatefulImage::default();
+                        if let Some(protocol) = self.resource_protocols.get_mut(&viewport_key) {
+                            f.render_stateful_widget(image_widget, final_rect, protocol);
+                        }
                     }
                 }
             }

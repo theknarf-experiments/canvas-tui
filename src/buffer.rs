@@ -127,9 +127,14 @@ impl Buffer {
                     placements
                         .into_iter()
                         .map(|placement| {
-                            let (screen_x, screen_y) = canvas_widget.canvas_to_screen(
+                            // In tldraw, y is the top of the image (Y increases downward)
+                            // In canvas space, Y increases upward, so we need to adjust
+                            // Use the bottom-left corner as reference since canvas Y increases upward
+                            let canvas_bottom_y = placement.canvas_y + placement.canvas_height;
+
+                            let (screen_x, screen_bottom_y) = canvas_widget.canvas_to_screen(
                                 placement.canvas_x,
-                                placement.canvas_y,
+                                canvas_bottom_y,
                                 area,
                             );
 
@@ -138,6 +143,10 @@ impl Buffer {
                                 (placement.canvas_width * viewport.zoom).max(1.0) as u16;
                             let screen_height =
                                 (placement.canvas_height * viewport.zoom).max(1.0) as u16;
+
+                            // screen_bottom_y is where the bottom of the image should be
+                            // So the top of the image is screen_bottom_y - screen_height
+                            let screen_y = screen_bottom_y - screen_height as i16;
 
                             let screen_rect = Rect::new(
                                 screen_x.max(0) as u16,
