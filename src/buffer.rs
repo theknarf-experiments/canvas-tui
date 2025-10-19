@@ -1,4 +1,4 @@
-use crate::canvas::{CanvasDocument, Viewport};
+use crate::canvas::{CanvasDocument, ImagePlacement, Viewport};
 use crate::theme::Theme;
 use ratatui::buffer::Buffer as RatatuiBuffer;
 use ratatui::layout::Rect;
@@ -107,6 +107,54 @@ impl Buffer {
     /// Check if this buffer can be edited (has a document)
     pub fn is_editable(&self) -> bool {
         matches!(self, Buffer::Document { .. })
+    }
+
+    /// Get image placements for this buffer (if it has a canvas document)
+    pub fn get_image_placements(&self, area: Rect) -> Vec<(ImagePlacement, Rect)> {
+        match self {
+            Buffer::Document {
+                document, viewport, ..
+            } => {
+                if let Some(doc) = document {
+                    let canvas_widget = crate::canvas::CanvasWidget {
+                        document: doc,
+                        viewport,
+                        theme: &Theme::default(), // Theme not needed for placements
+                    };
+                    let placements = canvas_widget.get_image_placements();
+
+                    // Transform each placement to screen coordinates
+                    placements
+                        .into_iter()
+                        .map(|placement| {
+                            let (screen_x, screen_y) = canvas_widget.canvas_to_screen(
+                                placement.canvas_x,
+                                placement.canvas_y,
+                                area,
+                            );
+
+                            // Calculate screen dimensions based on zoom
+                            let screen_width =
+                                (placement.canvas_width * viewport.zoom).max(1.0) as u16;
+                            let screen_height =
+                                (placement.canvas_height * viewport.zoom).max(1.0) as u16;
+
+                            let screen_rect = Rect::new(
+                                screen_x.max(0) as u16,
+                                screen_y.max(0) as u16,
+                                screen_width,
+                                screen_height,
+                            );
+
+                            (placement, screen_rect)
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                }
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Render this buffer to the given area

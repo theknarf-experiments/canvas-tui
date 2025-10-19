@@ -350,6 +350,9 @@ pub struct App {
     pub picker: ratatui_image::picker::Picker,
     pub image_protocols:
         std::collections::HashMap<usize, ratatui_image::protocol::StatefulProtocol>,
+    pub image_viewport_cache: std::collections::HashMap<usize, (f64, f64, f64)>, // buffer_index -> (x, y, zoom)
+    pub resource_image_cache: std::collections::HashMap<String, image::DynamicImage>, // resource_id -> image
+    pub resource_protocols: std::collections::HashMap<String, ratatui_image::protocol::StatefulProtocol>, // resource_id -> protocol
     pub status_message: String,
     pub mode: Mode,
     pub selected_shapes: Vec<String>,
@@ -376,6 +379,9 @@ impl App {
             picker: ratatui_image::picker::Picker::from_query_stdio()
                 .unwrap_or_else(|_| ratatui_image::picker::Picker::from_fontsize((8, 16))),
             image_protocols: std::collections::HashMap::new(),
+            image_viewport_cache: std::collections::HashMap::new(),
+            resource_image_cache: std::collections::HashMap::new(),
+            resource_protocols: std::collections::HashMap::new(),
             status_message:
                 "h/j/k/l pan, +/- zoom (Shift+/- fine), v visual, i insert, : command, q quit"
                     .to_string(),
@@ -525,6 +531,53 @@ impl App {
                 _ => {}
             }
         }
+    }
+
+    /// Load an image from a resource, caching it for reuse
+    fn load_resource_image(
+        &mut self,
+        resource_id: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        // Check if already cached
+        if self.resource_image_cache.contains_key(resource_id) {
+            return Ok(());
+        }
+
+        // Get the resource from the current document
+        if let Some(buffer) = self.current_buffer() {
+            if let Some(doc) = buffer.document() {
+                let resources = doc.get_resources();
+                if let Some(resource) = resources.get(resource_id) {
+                    // Try to load from first representation
+                    if let Some(repr) = resource.representations.first() {
+                        let img = if let Some(location) = &repr.location {
+                            // Load from file path
+                            image::ImageReader::open(location)?.decode()?
+                        } else if let Some(content) = &repr.content {
+                            // Decode from base64 inline content
+                            use base64::Engine;
+                            let bytes = base64::engine::general_purpose::STANDARD.decode(content)?;
+                            image::load_from_memory(&bytes)?
+                        } else {
+                            return Err("Resource has no location or content".into());
+                        };
+
+                        // Cache the image
+                        self.resource_image_cache
+                            .insert(resource_id.to_string(), img.clone());
+
+                        // Create and cache protocol
+                        let protocol = self.picker.new_resize_protocol(img);
+                        self.resource_protocols
+                            .insert(resource_id.to_string(), protocol);
+
+                        return Ok(());
+                    }
+                }
+            }
+        }
+
+        Err(format!("Resource '{}' not found", resource_id).into())
     }
 
     pub fn run<B: Backend>(mut self, terminal: &mut Terminal<B>) -> io::Result<()> {
@@ -1252,119 +1305,105 @@ impl App {
                 ..
             }) = self.buffers.get(self.current_buffer_index)
             {
-                // For image buffers, handle zoom and pan properly
-                // Resize image based on zoom level
-                let resized_image = if (viewport.zoom - 1.0).abs() > 0.01 {
-                    // Avoid floating point precision issues
-                    let scale = viewport.zoom;
-                    let new_width =
-                        ((image_data.width() as f64 * scale).max(1.0) as u32).min(10000); // Reasonable max to prevent memory issues
-                    let new_height =
-                        ((image_data.height() as f64 * scale).max(1.0) as u32).min(10000);
-                    let resized = image::imageops::resize(
-                        image_data,
-                        new_width,
-                        new_height,
-                        image::imageops::FilterType::Lanczos3,
-                    );
-                    image::DynamicImage::from(resized)
-                } else {
-                    image_data.clone()
-                };
+                // Check if viewport has changed since last render
+                let current_viewport_state = (viewport.x, viewport.y, viewport.zoom);
+                let viewport_changed = self
+                    .image_viewport_cache
+                    .get(&self.current_buffer_index)
+                    .map_or(true, |cached| cached != &current_viewport_state);
 
-                // Calculate pan offset in pixels (viewport coordinates scaled by zoom)
-                let pan_x = (viewport.x * viewport.zoom) as f64;
-                let pan_y = (viewport.y * viewport.zoom) as f64;
-
-                // Handle cropping when image moves outside bounds (left or top)
-                let needs_cropping = pan_x < 0.0 || pan_y < 0.0;
-
-                let (_final_image, final_area) = if needs_cropping {
-                    let img_width = resized_image.width();
-                    let img_height = resized_image.height();
-
-                    // Calculate crop amounts for left and top
-                    let left_crop = if pan_x < 0.0 { (-pan_x) as u32 } else { 0 };
-                    let top_crop = if pan_y < 0.0 { (-pan_y) as u32 } else { 0 };
-
-                    // Ensure we don't crop more than available
-                    let safe_left_crop = left_crop.min(img_width);
-                    let safe_top_crop = top_crop.min(img_height);
-
-                    let crop_width = img_width.saturating_sub(safe_left_crop);
-                    let crop_height = img_height.saturating_sub(safe_top_crop);
-
-                    let pan_x_i16 = pan_x as i16;
-                    let pan_y_i16 = pan_y as i16;
-
-                    if crop_width > 0 && crop_height > 0 {
-                        // Crop the image from left and/or top
-                        let cropped = imageops::crop_imm(
-                            &resized_image,
-                            safe_left_crop,
-                            safe_top_crop,
-                            crop_width,
-                            crop_height,
-                        )
-                        .to_image();
-                        let cropped_image = image::DynamicImage::ImageRgba8(cropped);
-
-                        // Create protocol with cropped image
-                        let protocol = self.picker.new_resize_protocol(cropped_image);
-                        self.image_protocols
-                            .insert(self.current_buffer_index, protocol);
-
-                        // Place with proper pan offset (accounting for cropped negative pan)
-                        let final_x = canvas_area.x as i16 + pan_x_i16.max(0);
-                        let final_y = canvas_area.y as i16 + pan_y_i16.max(0);
-                        let final_area = ratatui::layout::Rect::new(
-                            final_x as u16,
-                            final_y as u16,
-                            canvas_area.width,
-                            canvas_area.height,
+                // Only recreate protocol if viewport has changed
+                if viewport_changed {
+                    // For image buffers, handle zoom and pan properly
+                    // Resize image based on zoom level
+                    let resized_image = if (viewport.zoom - 1.0).abs() > 0.01 {
+                        // Avoid floating point precision issues
+                        let scale = viewport.zoom;
+                        let new_width =
+                            ((image_data.width() as f64 * scale).max(1.0) as u32).min(10000); // Reasonable max to prevent memory issues
+                        let new_height =
+                            ((image_data.height() as f64 * scale).max(1.0) as u32).min(10000);
+                        let resized = image::imageops::resize(
+                            image_data,
+                            new_width,
+                            new_height,
+                            image::imageops::FilterType::Lanczos3,
                         );
-
-                        (true, final_area)
+                        image::DynamicImage::from(resized)
                     } else {
-                        // No valid cropping possible, fall back to original
+                        image_data.clone()
+                    };
+
+                    // Calculate pan offset in pixels (viewport coordinates scaled by zoom)
+                    let pan_x = (viewport.x * viewport.zoom) as f64;
+                    let pan_y = (viewport.y * viewport.zoom) as f64;
+
+                    // Handle cropping when image moves outside bounds (left or top)
+                    let needs_cropping = pan_x < 0.0 || pan_y < 0.0;
+
+                    if needs_cropping {
+                        let img_width = resized_image.width();
+                        let img_height = resized_image.height();
+
+                        // Calculate crop amounts for left and top
+                        let left_crop = if pan_x < 0.0 { (-pan_x) as u32 } else { 0 };
+                        let top_crop = if pan_y < 0.0 { (-pan_y) as u32 } else { 0 };
+
+                        // Ensure we don't crop more than available
+                        let safe_left_crop = left_crop.min(img_width);
+                        let safe_top_crop = top_crop.min(img_height);
+
+                        let crop_width = img_width.saturating_sub(safe_left_crop);
+                        let crop_height = img_height.saturating_sub(safe_top_crop);
+
+                        if crop_width > 0 && crop_height > 0 {
+                            // Crop the image from left and/or top
+                            let cropped = imageops::crop_imm(
+                                &resized_image,
+                                safe_left_crop,
+                                safe_top_crop,
+                                crop_width,
+                                crop_height,
+                            )
+                            .to_image();
+                            let cropped_image = image::DynamicImage::ImageRgba8(cropped);
+
+                            // Create protocol with cropped image
+                            let protocol = self.picker.new_resize_protocol(cropped_image);
+                            self.image_protocols
+                                .insert(self.current_buffer_index, protocol);
+                        } else {
+                            // No valid cropping possible, fall back to original
+                            let protocol = self.picker.new_resize_protocol(resized_image);
+                            self.image_protocols
+                                .insert(self.current_buffer_index, protocol);
+                        }
+                    } else {
+                        // No cropping needed, use original pan logic
                         let protocol = self.picker.new_resize_protocol(resized_image);
                         self.image_protocols
                             .insert(self.current_buffer_index, protocol);
-
-                        // Place with proper pan offset
-                        let final_x = canvas_area.x as i16 + pan_x_i16.max(0);
-                        let final_y = canvas_area.y as i16 + pan_y_i16.max(0);
-                        let final_area = ratatui::layout::Rect::new(
-                            final_x as u16,
-                            final_y as u16,
-                            canvas_area.width,
-                            canvas_area.height,
-                        );
-
-                        (true, final_area)
                     }
-                } else {
-                    // No cropping needed, use original pan logic
-                    let protocol = self.picker.new_resize_protocol(resized_image);
-                    self.image_protocols
-                        .insert(self.current_buffer_index, protocol);
 
-                    // Apply pan offset - this causes the image to disappear when moved out of bounds
-                    let pan_x_i16 = pan_x as i16;
-                    let pan_y_i16 = pan_y as i16;
+                    // Update cache with new viewport state
+                    self.image_viewport_cache
+                        .insert(self.current_buffer_index, current_viewport_state);
+                }
 
-                    let new_x = canvas_area.x as i16 + pan_x_i16;
-                    let new_y = canvas_area.y as i16 + pan_y_i16;
+                // Calculate final render area (this is always needed regardless of protocol update)
+                let pan_x = (viewport.x * viewport.zoom) as f64;
+                let pan_y = (viewport.y * viewport.zoom) as f64;
+                let pan_x_i16 = pan_x as i16;
+                let pan_y_i16 = pan_y as i16;
 
-                    let final_area = ratatui::layout::Rect::new(
-                        new_x as u16,
-                        new_y as u16,
-                        canvas_area.width,
-                        canvas_area.height,
-                    );
-
-                    (false, final_area)
-                };
+                let final_x = canvas_area.x as i16 + pan_x_i16.max(0);
+                let final_y = canvas_area.y as i16 + pan_y_i16.max(0);
+                let final_area = ratatui::layout::Rect::new(
+                    final_x as u16,
+                    final_y as u16,
+                    canvas_area.width,
+                    canvas_area.height,
+                );
 
                 // Use stateful rendering for images
                 let image = ratatui_image::StatefulImage::default();
@@ -1380,6 +1419,24 @@ impl App {
                     &self.commands,
                     &self.keymap,
                 );
+
+                // Render images embedded in canvas documents
+                let image_placements = buffer.get_image_placements(canvas_area);
+                for (placement, screen_rect) in image_placements {
+                    // Load the image resource if not already cached
+                    if let Err(e) = self.load_resource_image(&placement.resource_id) {
+                        // Log error but continue rendering other images
+                        eprintln!("Failed to load resource {}: {}", placement.resource_id, e);
+                        continue;
+                    }
+
+                    // Render the image at its calculated position
+                    let image_widget = ratatui_image::StatefulImage::default();
+                    if let Some(protocol) = self.resource_protocols.get_mut(&placement.resource_id)
+                    {
+                        f.render_stateful_widget(image_widget, screen_rect, protocol);
+                    }
+                }
             }
         }
 

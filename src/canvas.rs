@@ -96,6 +96,18 @@ fn draw_character_raster(
     });
 }
 
+/// Information about where an image should be rendered
+#[derive(Clone, Debug)]
+pub struct ImagePlacement {
+    /// Canvas coordinates
+    pub canvas_x: f64,
+    pub canvas_y: f64,
+    pub canvas_width: f64,
+    pub canvas_height: f64,
+    /// Resource ID for looking up image data
+    pub resource_id: String,
+}
+
 /// Canvas widget that renders infinite canvas content
 pub struct CanvasWidget<'a> {
     pub document: &'a CanvasDocument,
@@ -125,6 +137,48 @@ impl Default for Viewport {
 }
 
 impl<'a> CanvasWidget<'a> {
+    /// Get list of images that need to be rendered on this canvas
+    pub fn get_image_placements(&self) -> Vec<ImagePlacement> {
+        let mut placements = Vec::new();
+
+        for shape in self.document.get_shapes() {
+            if matches!(shape.shape_type, ShapeType::Image) {
+                if let Some(resource_id) = shape.resource_id {
+                    placements.push(ImagePlacement {
+                        canvas_x: shape.x,
+                        canvas_y: shape.y,
+                        canvas_width: shape.width,
+                        canvas_height: shape.height,
+                        resource_id,
+                    });
+                }
+            }
+        }
+
+        placements
+    }
+
+    /// Transform canvas coordinates to screen coordinates based on viewport
+    pub fn canvas_to_screen(
+        &self,
+        canvas_x: f64,
+        canvas_y: f64,
+        area: ratatui::layout::Rect,
+    ) -> (i16, i16) {
+        // Canvas uses a coordinate system where Y increases upward
+        // Screen uses a coordinate system where Y increases downward
+
+        // Calculate position relative to viewport
+        let rel_x = (canvas_x - self.viewport.x) * self.viewport.zoom;
+        let rel_y = (-canvas_y - self.viewport.y) * self.viewport.zoom;
+
+        // Convert to screen coordinates
+        let screen_x = area.x as f64 + rel_x;
+        let screen_y = area.y as f64 + rel_y;
+
+        (screen_x as i16, screen_y as i16)
+    }
+
     /// Render the canvas to the given area and buffer
     pub fn render(self, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
         match self.document {
