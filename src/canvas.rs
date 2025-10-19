@@ -10,17 +10,6 @@ use std::collections::HashMap;
 use lazy_static::lazy_static;
 use rusttype;
 
-/// Flip the Y coordinates of a line to correct upside down characters
-fn flip_line_y(line: Line, bottom: f64, height: f64) -> Line {
-    Line {
-        x1: line.x1,
-        y1: bottom + height - (line.y1 - bottom),
-        x2: line.x2,
-        y2: bottom + height - (line.y2 - bottom),
-        color: line.color,
-    }
-}
-
 // Font data - load from system fonts
 lazy_static! {
     static ref FONT: rusttype::Font<'static> = {
@@ -48,268 +37,63 @@ lazy_static! {
     };
 }
 
-/// Simple outline builder for rusttype
-struct SimpleOutlineBuilder {
-    commands: Vec<OutlineCommand>,
-}
-
-#[derive(Clone, Debug)]
-enum OutlineCommand {
-    MoveTo(f32, f32),
-    LineTo(f32, f32),
-    QuadTo(f32, f32, f32, f32),
-    CubicTo(f32, f32, f32, f32, f32, f32),
-    Close,
-}
-
-impl rusttype::OutlineBuilder for SimpleOutlineBuilder {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.commands.push(OutlineCommand::MoveTo(x, y));
-    }
-
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.commands.push(OutlineCommand::LineTo(x, y));
-    }
-
-    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        self.commands.push(OutlineCommand::QuadTo(x1, y1, x, y));
-    }
-
-    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        self.commands
-            .push(OutlineCommand::CubicTo(x1, y1, x2, y2, x, y));
-    }
-
-    fn close(&mut self) {
-        self.commands.push(OutlineCommand::Close);
-    }
-}
-
-/// Fill a character using scanline fill on outline
-fn fill_glyph(
-    commands: &[OutlineCommand],
-    fill_color: Color,
+/// Draw a character using rusttype's rasterizer
+fn draw_character_raster(
+    ctx: &mut Context,
     x: f64,
     y: f64,
+    _width: f64,
     height: f64,
+    ch: char,
+    color: Color,
     rotation: f64,
-    ctx: &mut Context,
 ) {
-    // Build edges from commands
-    let mut edges = Vec::new();
-    let mut current_point = (0.0, 0.0);
-    let mut start_point = (0.0, 0.0);
+    // Use rusttype to rasterize the glyph
+    let scale = rusttype::Scale::uniform(height as f32);
+    let positioned_glyph = FONT
+        .glyph(ch)
+        .scaled(scale)
+        .positioned(rusttype::point(0.0, 0.0));
 
-    for command in commands {
-        match command {
-            OutlineCommand::MoveTo(px, py) => {
-                current_point = (*px as f64, *py as f64);
-                start_point = current_point;
-            }
-            OutlineCommand::LineTo(px, py) => {
-                let end = (*px as f64, *py as f64);
-                edges.push((current_point, end));
-                current_point = end;
-            }
-            OutlineCommand::Close => {
-                if current_point != start_point {
-                    edges.push((current_point, start_point));
-                }
-                current_point = start_point;
-            }
-            OutlineCommand::QuadTo(cx, cy, px, py) => {
-                // Approximate quadratic with line
-                let end = (*px as f64, *py as f64);
-                edges.push((current_point, end));
-                current_point = end;
-            }
-            OutlineCommand::CubicTo(c1x, c1y, c2x, c2y, px, py) => {
-                // Approximate cubic with line
-                let end = (*px as f64, *py as f64);
-                edges.push((current_point, end));
-                current_point = end;
-            }
-        }
-    }
-
-    // Find bounding box
-    let mut min_y = f64::INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    for (p1, p2) in &edges {
-        min_y = min_y.min(p1.1).min(p2.1);
-        max_y = max_y.max(p1.1).max(p2.1);
-    }
-
-    if edges.is_empty() || min_y >= max_y {
-        return;
-    }
+    // Get pixel bounding box
+    let bbox = match positioned_glyph.pixel_bounding_box() {
+        Some(bb) => bb,
+        None => return, // No pixels to draw (e.g., space character)
+    };
 
     let cos_r = rotation.cos();
     let sin_r = rotation.sin();
 
-    // Scanline fill
-    let mut y_scan = min_y;
-    while y_scan <= max_y {
-        let mut intersections = Vec::new();
-        for (p1, p2) in &edges {
-            if (p1.1 <= y_scan && p2.1 > y_scan) || (p2.1 <= y_scan && p1.1 > y_scan) {
-                let t = (y_scan - p1.1) / (p2.1 - p1.1);
-                let ix = p1.0 + t * (p2.0 - p1.0);
-                intersections.push(ix);
-            }
+    // Rasterize and draw each pixel
+    positioned_glyph.draw(|px, py, coverage| {
+        // Only draw pixels with significant coverage (anti-aliasing threshold)
+        if coverage > 0.1 {
+            // Convert pixel coordinates to glyph-space coordinates
+            // px, py are relative to bbox.min
+            let glyph_x = (bbox.min.x + px as i32) as f64;
+            let glyph_y = (bbox.min.y + py as i32) as f64;
+
+            // Apply rotation around glyph origin
+            let rotated_x = glyph_x * cos_r - glyph_y * sin_r;
+            let rotated_y = glyph_x * sin_r + glyph_y * cos_r;
+
+            // Position in canvas coordinates and flip Y
+            let final_x = x + rotated_x;
+            let final_y = y + height - rotated_y;
+
+            // Draw a small point (using a tiny line)
+            // We can adjust the size based on coverage for anti-aliasing effect
+            let point_size = 0.5; // Half-pixel for better coverage
+            let line = Line {
+                x1: final_x - point_size,
+                y1: final_y,
+                x2: final_x + point_size,
+                y2: final_y,
+                color,
+            };
+            ctx.draw(&line);
         }
-        intersections.sort_by(|a, b| a.partial_cmp(b).unwrap());
-
-        for i in (0..intersections.len()).step_by(2) {
-            if i + 1 < intersections.len() {
-                let x1 = intersections[i];
-                let x2 = intersections[i + 1];
-                // Rotate the line endpoints
-                let rot_x1 = x1 * cos_r - y_scan * sin_r;
-                let rot_y1 = x1 * sin_r + y_scan * cos_r;
-                let rot_x2 = x2 * cos_r - y_scan * sin_r;
-                let rot_y2 = x2 * sin_r + y_scan * cos_r;
-                // Position and flip Y
-                let final_x1 = x + rot_x1;
-                let final_y1 = y + height - rot_y1;
-                let final_x2 = x + rot_x2;
-                let final_y2 = y + height - rot_y2;
-                let line = Line {
-                    x1: final_x1,
-                    y1: final_y1,
-                    x2: final_x2,
-                    y2: final_y2,
-                    color: fill_color,
-                };
-                ctx.draw(&line);
-            }
-        }
-        y_scan += 1.0;
-    }
-}
-
-/// Draw a character using font outlines
-fn draw_character_vector(
-    ctx: &mut Context,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    ch: char,
-    color: Color,
-    fill_color: Option<Color>,
-    rotation: f64,
-) {
-    // Use rusttype to get glyph outline - scale based on consistent font size
-    let scale = rusttype::Scale::uniform(height as f32);
-    let glyph = FONT.glyph(ch).scaled(scale);
-
-    let mut builder = SimpleOutlineBuilder {
-        commands: Vec::new(),
-    };
-    let has_outline = glyph.build_outline(&mut builder);
-
-    // Fill the glyph if fill_color is provided
-    if let Some(fill) = fill_color {
-        fill_glyph(&builder.commands, fill, x, y, height, rotation, ctx);
-    }
-
-    if has_outline {
-        let mut current_x = 0.0;
-        let mut current_y = 0.0;
-        let mut start_x = 0.0;
-        let mut start_y = 0.0;
-
-        for command in &builder.commands {
-            match command {
-                OutlineCommand::MoveTo(px, py) => {
-                    // Apply rotation to the point
-                    let rotated_x = *px as f64 * rotation.cos() - *py as f64 * rotation.sin();
-                    let rotated_y = *px as f64 * rotation.sin() + *py as f64 * rotation.cos();
-                    current_x = rotated_x;
-                    current_y = rotated_y;
-                    start_x = rotated_x;
-                    start_y = rotated_y;
-                }
-                OutlineCommand::LineTo(px, py) => {
-                    // Apply rotation to the point
-                    let rotated_x = *px as f64 * rotation.cos() - *py as f64 * rotation.sin();
-                    let rotated_y = *px as f64 * rotation.sin() + *py as f64 * rotation.cos();
-
-                    let line = Line {
-                        x1: x + current_x,
-                        y1: y + current_y,
-                        x2: x + rotated_x,
-                        y2: y + rotated_y,
-                        color,
-                    };
-                    let flipped_line = flip_line_y(line, y, height);
-                    ctx.draw(&flipped_line);
-                    current_x = rotated_x;
-                    current_y = rotated_y;
-                }
-                OutlineCommand::QuadTo(_cx, _cy, px, py) => {
-                    // Apply rotation to the end point
-                    let rotated_x = *px as f64 * rotation.cos() - *py as f64 * rotation.sin();
-                    let rotated_y = *px as f64 * rotation.sin() + *py as f64 * rotation.cos();
-
-                    // Approximate quadratic Bézier with line to end point
-                    let line = Line {
-                        x1: x + current_x,
-                        y1: y + current_y,
-                        x2: x + rotated_x,
-                        y2: y + rotated_y,
-                        color,
-                    };
-                    let flipped_line = flip_line_y(line, y, height);
-                    ctx.draw(&flipped_line);
-                    current_x = rotated_x;
-                    current_y = rotated_y;
-                }
-                OutlineCommand::CubicTo(_c1x, _c1y, _c2x, _c2y, px, py) => {
-                    // Apply rotation to the end point
-                    let rotated_x = *px as f64 * rotation.cos() - *py as f64 * rotation.sin();
-                    let rotated_y = *px as f64 * rotation.sin() + *py as f64 * rotation.cos();
-
-                    // Approximate cubic Bézier with line to end point
-                    let line = Line {
-                        x1: x + current_x,
-                        y1: y + current_y,
-                        x2: x + rotated_x,
-                        y2: y + rotated_y,
-                        color,
-                    };
-                    let flipped_line = flip_line_y(line, y, height);
-                    ctx.draw(&flipped_line);
-                    current_x = rotated_x;
-                    current_y = rotated_y;
-                }
-                OutlineCommand::Close => {
-                    if current_x != start_x || current_y != start_y {
-                        let line = Line {
-                            x1: x + current_x as f64,
-                            y1: y + current_y as f64,
-                            x2: x + start_x as f64,
-                            y2: y + start_y as f64,
-                            color,
-                        };
-                        let flipped_line = flip_line_y(line, y, height);
-                        ctx.draw(&flipped_line);
-                    }
-                }
-            }
-        }
-    } else {
-        // Fallback to rectangle if outline not available
-        let char_rect = Rectangle {
-            x,
-            y,
-            width,
-            height,
-            color,
-        };
-        ctx.draw(&char_rect);
-    }
+    });
 }
 
 /// Canvas widget that renders infinite canvas content
@@ -499,23 +283,25 @@ impl<'a> CanvasWidget<'a> {
 
                          // Draw character if not space
                          if ch != ' ' {
-                             // Use consistent dimensions for all characters - bounds are just for reference
+                             // Use consistent dimensions for all characters
                              let glyph_width = *size; // Use font size as width reference
                              let glyph_height = *size; // Use font size as height reference
-                             let fill_color_opt = if shape.style.fill_color_name.as_ref().map(|s| s.as_str()) == Some("none") {
-                                 None
+
+                             // Use fill color if available, otherwise use text color
+                             let draw_color = if shape.style.fill_color_name.as_ref().map(|s| s.as_str()) == Some("none") {
+                                 text_color
                              } else {
-                                 Some(shape.style.fill_color(theme).unwrap_or(text_color))
+                                 shape.style.fill_color(theme).unwrap_or(text_color)
                              };
-                             draw_character_vector(
+
+                             draw_character_raster(
                                  ctx,
                                  final_x,
                                  final_y,
                                  glyph_width,
                                  glyph_height,
                                  ch,
-                                 text_color,
-                                 fill_color_opt,
+                                 draw_color,
                                  *rotation_rad,
                              );
                          }
